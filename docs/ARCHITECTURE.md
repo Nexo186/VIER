@@ -33,7 +33,10 @@ core ◀── media ◀── render
   blend, transitions, nested sequences depth-guarded at 8, subtitle burn-in),
   effect registry/plugin API, color pipeline (grade, curves, HSL, wheels),
   `.cube` LUTs, scopes (histogram/vectorscope/waveform + image rendering),
-  and a built-in bitmap-font text/shape renderer.
+  a built-in bitmap-font text/shape renderer, and the OpenGL 4.5
+  `GpuCompositor` (offscreen WGL/EGL context; GLSL ports of transform, mask,
+  blend, transitions, grade and a subset of effects; CPU compositor remains
+  the reference and fallback).
 - **audio** (`vier_audio`): range mixer honoring mute/solo/lock, per-clip
   and per-track gain/pan (keyframeable), fades/crossfades, 3-band biquad EQ,
   compressor, gate noise reduction, soft limiter, meters, sample-count
@@ -53,6 +56,12 @@ core ◀── media ◀── render
 
 - Decoder/proxy/thumbnail work is designed for the `ThreadPool` and the
   mutex-guarded `FrameCache` (lock held only for map operations).
+  `PrefetchRing` decodes ahead of the playhead on its own bounded worker
+  pool and fills the cache; stale results are discarded by generation.
+- The GUI renders preview frames on the `PreviewWorker` thread (it owns its
+  OpenGL context and a project snapshot per job, latest request wins), so
+  the UI thread never blocks on decode or compositing. The CPU compositor
+  remains available synchronously for tests, CLI and fallback.
 - Playback can run on its own thread (`PlaybackEngine::startThread`) or be
   ticked by a UI timer (GUI default); the audio sink's processed time can
   become the master clock.
@@ -125,16 +134,26 @@ the mixer: `eq`, `compressor`, `noise_reduction`, `limiter`, `gain`.
 | 7 | Audio mixer and effects | Done (tests) |
 | 8 | Export pipeline + render queue | Done (WAV/AVI/PPM/PNG + FFmpeg MP4/GIF/ProRes/MP3 probed) |
 | 9 | Polish: profiling, recovery, shortcuts, preferences, packaging | Recovery/shortcuts/prefs/CPack/AppImage script done; profiling = test-suite timing only; sanitizer run blocked on this toolchain (see README) |
+| 10 | GPU compositing and performance | OpenGL 4.5 compositor + golden tests, async prefetch ring, automatic proxies, `vier_bench` + PERFORMANCE.md (measured; see docs) |
 
 ## Performance notes
 
-No formal benchmark harness ships yet. Observed on the development machine
-(Windows, MSYS2): the 34-test suite (265 checks, including a 0.5 s 1080p
-H.264+AAC encode) passes via CTest in ~4.4 s (Release). A 1 s 1080p
-export from the 320×180 sample source took ~13 s (Release) — the CPU
-compositor (per-pixel bilinear transform, box-blur passes, plus source
-resampling in the decoder) dominates. Frame rendering is
-O(pixels × layers) CPU work; preview scaling (Preferences → preview
-scale) is the latency lever for interactive playback. There is headroom
-for a GPU compositor (the preview already uploads finished frames to an
-OpenGL texture). A `VIER_SMOKE=1` offscreen GUI launch is available for CI.
+`vier_bench` is the formal harness now; measured numbers live in
+[docs/PERFORMANCE.md](PERFORMANCE.md). Summary from the development machine
+(Windows, NVIDIA Quadro P1000, MSYS2 GCC 15.2, Release): 1080p with 3
+layers renders at 31.7 fps on the GPU compositor (31.6 ms/frame, p95 34.4
+ms) versus 2.6 fps on the CPU reference; scrub p95 is 34.4 ms (GPU) and
+387 ms (CPU); warm-cache decode lookups are 2-4 ms. A 1 s 1080p H.264+AAC
+export takes ~12 s (CPU compositor in the export path). The 34-test suite
+(plus GPU golden tests) passes via CTest in a few seconds. Preview scaling
+(Preferences → preview scale) remains the lever for weaker GPUs. A
+`VIER_SMOKE=1` offscreen GUI launch is available for CI.
+
+### GPU golden-image tolerance
+
+`GpuCompositor` output is compared against the CPU reference in
+`tests/test_render.cpp`: max channel difference ≤ 4 and mean channel
+difference ≤ 1.0 on RGBA8. The tolerance covers float-vs-double math and
+hardware linear-filter weights; observed differences are 0-1 for transform,
+mask, all blend modes, color grade, ported effects and transitions. Tests
+skip with a printed reason when no OpenGL 4.5 context can be created.

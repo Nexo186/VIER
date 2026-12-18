@@ -4,11 +4,16 @@
 #include "vier/core/subtitles.hpp"
 #include "vier/media/auto_decoder.hpp"
 #include "vier/media/frame_cache.hpp"
+#include "vier/media/media.hpp"
 #include "vier/media/playback.hpp"
+#include "vier/media/prefetch.hpp"
 #include "vier/media/wav.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 using namespace vier;
 namespace fs = std::filesystem;
@@ -126,6 +131,89 @@ TEST_CASE(media_playback_transport) {
     fakeNow += secondsToUs(2);
     Us pos = engine.tick();
     CHECK(pos < secondsToUs(2));
+}
+
+TEST_CASE(media_prefetch_ring_async) {
+    struct SlowDecoder : IDecoder {
+        std::atomic<int> decodes{0};
+        bool supports(const MediaAsset&) const override { return true; }
+        std::optional<Frame> decodeFrame(const MediaAsset&, Us sourceUs, int w, int h) override {
+            ++decodes;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return Frame::solid(w > 0 ? w : 8, h > 0 ? h : 8,
+                                static_cast<std::uint8_t>(sourceUs / 1000), 64, 128);
+        }
+        std::optional<AudioBuffer> decodeAudio(const MediaAsset&, Us, Us, int, int) override { return std::nullopt; }
+    } decoder;
+    FrameCache cache(64 * 1024 * 1024);
+    MediaAsset asset;
+    asset.id = "a";
+    asset.kind = MediaKind::Video;
+    {
+        PrefetchRing ring(decoder, cache, 4, 2);
+        CHECK_EQ(ring.capacity(), 4u);
+        // Dedupe: an in-flight request is not queued again.
+        CHECK(ring.prefetch(asset, secondsToUs(1), 8, 8));
+        CHECK(!ring.prefetch(asset, secondsToUs(1), 8, 8));
+        std::size_t queued = ring.prefetchRange(asset, 0, secondsToUs(0.18), secondsToUs(0.02), 8, 8);
+        CHECK(queued > 0);
+        CHECK(ring.pending() <= 4); // bounded ring
+        // Wait for the workers (bounded, no unbounded sleep).
+        for (int i = 0; i < 500 && (ring.pending() > 0 || ring.completed() == 0); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        CHECK(ring.pending() == 0);
+        CHECK(ring.completed() > 0);
+        CHECK(decoder.decodes.load() <= 10);
+        CHECK(cache.get(FrameCache::makeKey("a", secondsToUs(0.16), 8, 8)).has_value());
+        // clear() discards results from the old generation.
+        ring.prefetchRange(asset, 0, secondsToUs(0.1), secondsToUs(0.01), 8, 8);
+        ring.clear();
+        CHECK_EQ(ring.pending(), 0u);
+        for (int i = 0; i < 500 && ring.dropped() == 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        CHECK(ring.dropped() > 0);
+    }
+}
+
+TEST_CASE(media_proxy_policy) {
+    struct PathDecoder : IDecoder {
+        std::string lastPath;
+        bool supports(const MediaAsset&) const override { return true; }
+        std::optional<Frame> decodeFrame(const MediaAsset& asset, Us, int w, int h) override {
+            lastPath = asset.path;
+            return Frame::solid(w > 0 ? w : 4, h > 0 ? h : 4, 1, 2, 3);
+        }
+        std::optional<AudioBuffer> decodeAudio(const MediaAsset&, Us, Us, int, int) override { return std::nullopt; }
+    } decoder;
+    Project project = Project::createDefault("proxy");
+    MediaAsset heavy;
+    heavy.id = "heavy";
+    heavy.kind = MediaKind::Video;
+    heavy.path = "full.mp4";
+    heavy.proxyPath = "full.proxy.mp4";
+    heavy.width = 1920;
+    heavy.height = 1080;
+    MediaAsset light = heavy;
+    light.id = "light";
+    light.width = 320;
+    light.height = 180;
+    project.assets = {heavy, light};
+
+    AssetResolver resolver(project, decoder, nullptr, ProxyPolicy::Auto);
+    CHECK(!resolver.shouldUseProxy(heavy)); // not playing: full quality
+    resolver.setPlaybackActive(true);
+    CHECK(resolver.shouldUseProxy(heavy));  // heavy source during playback
+    CHECK(!resolver.shouldUseProxy(light)); // small source stays full
+    resolver.frameAt(heavy, 0, 4, 4);
+    CHECK_EQ(decoder.lastPath, std::string("full.proxy.mp4"));
+    resolver.setProxyPolicy(ProxyPolicy::Off);
+    CHECK(!resolver.shouldUseProxy(heavy));
+    resolver.frameAt(heavy, 0, 4, 4);
+    CHECK_EQ(decoder.lastPath, std::string("full.mp4"));
+    resolver.setUseProxy(true);
+    CHECK(resolver.shouldUseProxy(light)); // explicit On ignores weight
+    resolver.frameAt(light, 0, 4, 4);
+    CHECK_EQ(decoder.lastPath, std::string("full.proxy.mp4"));
 }
 
 TEST_CASE(media_subtitles_convert) {

@@ -16,6 +16,7 @@
 #include <QAudioFormat>
 #include <QDateTime>
 #include <QMediaDevices>
+#include <QMetaObject>
 #include <QShortcut>
 #include <QAudioSink>
 #include <QAudioSource>
@@ -104,6 +105,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     // Resolver for the live project.
     rebindResolver();
+    prefetch_ = std::make_unique<PrefetchRing>(holder_->decoder, cache_, 16, 2);
+    previewWorker_ = std::make_unique<PreviewWorker>(holder_->decoder, cache_,
+        [this](std::uint64_t id, Frame frame) {
+            QMetaObject::invokeMethod(this, [this, id, frame = std::move(frame)] {
+                if (id < latestPreviewId_) return; // a newer request is already queued
+                preview_->setFrame(frame);
+                scopes_->setFrame(frame);
+            }, Qt::QueuedConnection);
+        });
+    {
+        auto it = project_.preferences.find("gpu_compositing");
+        if (it != project_.preferences.end()) gpuEnabled_ = it->second != "0";
+    }
 
     // Playback engine: steady wall clock, audio-master override when the
     // audio sink is running (installed in setupAudioOutput/feed path).
@@ -114,13 +128,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     playback_.setFrameProvider([this](Us t) -> std::optional<Frame> {
         const Sequence* seq = project_.activeSequence();
         if (!seq || !holder_->resolver) return std::nullopt;
-        double scale = 1.0;
-        auto it = project_.preferences.find("preview_scale");
-        if (it != project_.preferences.end()) { try { scale = std::stod(it->second); } catch (...) {} }
-        int w = std::max(16, static_cast<int>(seq->width * scale));
-        int h = std::max(16, static_cast<int>(seq->height * scale));
-        Compositor comp;
-        return comp.render(project_, *seq, t, makeFrameProvider(*holder_->resolver), w, h);
+        int w = 0, h = 0;
+        previewSize(w, h);
+        return renderFrameAt(t, w, h);
     });
 
     // Central area: preview over timeline.
@@ -142,6 +152,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     playTimer_ = new QTimer(this);
     connect(playTimer_, &QTimer::timeout, this, [this] {
         Us pos = playback_.tick();
+        if (holder_->resolver) holder_->resolver->setPlaybackActive(playback_.playing());
         updatePlayhead(pos, true);
         feedAudioChunk();
     });
@@ -188,6 +199,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         auto ids = timeline_->selectedClipIds();
         inspector_->setSelectedClips(ids, playback_.positionUs());
         colorPanel_->setSelectedClips(ids);
+        if (multicam_) multicam_->setSelectedClip(ids.empty() ? std::string() : ids.front());
     });
     connect(timeline_, &TimelineWidget::sequenceEdited, this, [this] {
         refreshAll();
@@ -223,9 +235,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     refreshAll();
     applyShortcutsFromProject();
+    initGpu();
 }
 
 MainWindow::~MainWindow() {
+    if (previewWorker_) previewWorker_->stop();
     playback_.stopThread();
     exportQueue_.shutdown();
     if (audioSink_) audioSink_->stop();
@@ -260,6 +274,21 @@ void MainWindow::setupTransportAboveTimeline(QVBoxLayout* layout) {
     snapBtn->setChecked(true);
     connect(snapBtn, &QToolButton::toggled, this, [this](bool on) { timeline_->setSnapEnabled(on); });
     bar->addWidget(snapBtn);
+    proxyButton_ = new QToolButton(bar);
+    proxyButton_->setText(tr("Proxy"));
+    proxyButton_->setCheckable(true);
+    proxyButton_->setToolTip(tr("Use proxy media automatically for heavy sources during playback"));
+    bool proxyOn = true;
+    {
+        auto it = project_.preferences.find("proxy_auto");
+        if (it != project_.preferences.end()) proxyOn = it->second != "0";
+    }
+    proxyButton_->setChecked(proxyOn);
+    connect(proxyButton_, &QToolButton::toggled, this, [this](bool on) {
+        project_.preferences["proxy_auto"] = on ? "1" : "0";
+        updateProxyPolicy();
+    });
+    bar->addWidget(proxyButton_);
     bar->addSeparator();
     // Tool modes.
     auto addTool = [&](const QString& text, ToolMode mode, const QString& tip) {
@@ -326,6 +355,15 @@ void MainWindow::setupDocks() {
         scopeBar->addWidget(b);
     }
     addToolBar(Qt::RightToolBarArea, scopeBar);
+
+    // Multicam angle switcher.
+    auto* mcDock = new QDockWidget(tr("Multicam"), this);
+    multicam_ = new MulticamWidget(mcDock);
+    multicam_->attach(&project_, &history_, project_.activeSequence());
+    mcDock->setWidget(multicam_);
+    addDockWidget(Qt::RightDockWidgetArea, mcDock);
+    tabifyDockWidget(inspDock, mcDock);
+    connect(multicam_, &MulticamWidget::changed, this, [this] { refreshAll(); });
 }
 
 void MainWindow::setupMenusAndActions() {
@@ -373,6 +411,20 @@ void MainWindow::setupMenusAndActions() {
     auto* viewMenu = menuBar()->addMenu(tr("View"));
     addAction(viewMenu, tr("Zoom Fit"), "zoom_fit", [this] { timeline_->fitToWidth(); });
     addAction(viewMenu, tr("Toggle Safe Margins"), nullptr, [this] { preview_->setSafeMargins(!preview_->safeMargins()); });
+    gpuAction_ = new QAction(tr("GPU Compositing"), this);
+    gpuAction_->setCheckable(true);
+    gpuAction_->setChecked(gpuEnabled_);
+    connect(gpuAction_, &QAction::toggled, this, [this](bool on) {
+        gpuEnabled_ = on;
+        project_.preferences["gpu_compositing"] = on ? "1" : "0";
+        if (on) initGpu();
+        renderCurrentFrame();
+    });
+    viewMenu->addAction(gpuAction_);
+    forceProxyAction_ = new QAction(tr("Force Proxies (even when paused)"), this);
+    forceProxyAction_->setCheckable(true);
+    connect(forceProxyAction_, &QAction::toggled, this, [this] { updateProxyPolicy(); });
+    viewMenu->addAction(forceProxyAction_);
     viewMenu->addSeparator();
     addAction(viewMenu, tr("Save Workspace"), nullptr, [this] {
         QSettings s("VIER", "VIER");
@@ -468,6 +520,12 @@ void MainWindow::refreshAll() {
     inspector_->attach(&project_, &history_);
     colorPanel_->attach(&project_, &history_);
     mixerPanel_->attach(&project_, project_.activeSequence(), &holder_->decoder);
+    if (multicam_) {
+        multicam_->attach(&project_, &history_, project_.activeSequence());
+        auto ids = timeline_->selectedClipIds();
+        multicam_->setSelectedClip(ids.empty() ? std::string() : ids.front());
+    }
+    updateProxyPolicy();
     renderCurrentFrame();
     setWindowTitle(tr("VIER — %1%2").arg(QString::fromStdString(project_.name), project_.path.empty() ? "" : "*"));
     auto stats = cache_.stats();
@@ -479,6 +537,7 @@ void MainWindow::refreshAll() {
 
 void MainWindow::updatePlayhead(Us us, bool refreshFrame) {
     if (Sequence* seq = project_.activeSequence()) seq->playheadUs = us;
+    if (holder_->resolver) holder_->resolver->setPlaybackActive(playback_.playing());
     timeline_->setPlayheadUs(us);
     inspector_->setSelectedClips(timeline_->selectedClipIds(), us);
     if (auto* label = findChild<QLabel*>("timecodeLabel")) {
@@ -489,20 +548,99 @@ void MainWindow::updatePlayhead(Us us, bool refreshFrame) {
 }
 
 void MainWindow::renderCurrentFrame() {
+    if (previewWorker_) {
+        requestPreview(playback_.positionUs());
+        return;
+    }
     auto frame = playback_.currentFrame();
-    if (frame) {
-        preview_->setFrame(*frame);
-        scopes_->setFrame(*frame);
-    } else {
+    if (!frame) {
         // Direct render fallback when no provider frame (engine tl not set).
         const Sequence* seq = project_.activeSequence();
         if (seq && holder_->resolver) {
-            Compositor comp;
-            Frame f = comp.render(project_, *seq, playback_.positionUs(), makeFrameProvider(*holder_->resolver));
-            preview_->setFrame(f);
-            scopes_->setFrame(f);
+            int w = 0, h = 0;
+            previewSize(w, h);
+            Frame f = renderFrameAt(playback_.positionUs(), w, h);
+            if (!f.empty()) frame = std::move(f);
         }
     }
+    if (frame) {
+        preview_->setFrame(*frame);
+        scopes_->setFrame(*frame);
+    }
+}
+
+void MainWindow::requestPreview(Us t) {
+    if (!previewWorker_ || !holder_->resolver) return;
+    const Sequence* seq = project_.activeSequence();
+    if (!seq) return;
+    int w = 0, h = 0;
+    previewSize(w, h);
+    prefetchAhead(t);
+    latestPreviewId_ = previewWorker_->submit(project_, seq->id, t, w, h, gpuEnabled_, playback_.playing());
+}
+
+void MainWindow::previewSize(int& w, int& h) const {
+    const Sequence* seq = project_.activeSequence();
+    double scale = 1.0;
+    auto it = project_.preferences.find("preview_scale");
+    if (it != project_.preferences.end()) {
+        try { scale = std::stod(it->second); } catch (...) {}
+    }
+    w = std::max(16, static_cast<int>((seq ? seq->width : 1920) * scale));
+    h = std::max(16, static_cast<int>((seq ? seq->height : 1080) * scale));
+}
+
+void MainWindow::initGpu() {
+    if (gpu_ || !gpuEnabled_) return;
+    gpu_ = std::make_unique<GpuCompositor>();
+    std::string err;
+    if (!gpu_->initialize(&err)) {
+        gpu_.reset();
+        statusBar()->showMessage(tr("GPU compositing unavailable: %1").arg(QString::fromStdString(err)), 6000);
+    } else {
+        statusBar()->showMessage(tr("GPU compositing: %1").arg(QString::fromStdString(gpu_->info().renderer)), 4000);
+    }
+}
+
+void MainWindow::updateProxyPolicy() {
+    if (!holder_->resolver) return;
+    const bool force = forceProxyAction_ && forceProxyAction_->isChecked();
+    const bool autoOn = proxyButton_ ? proxyButton_->isChecked() : true;
+    holder_->resolver->setProxyPolicy(force ? ProxyPolicy::On : autoOn ? ProxyPolicy::Auto : ProxyPolicy::Off);
+}
+
+void MainWindow::prefetchAhead(Us pos) {
+    if (!prefetch_ || !holder_->resolver) return;
+    const Sequence* seq = project_.activeSequence();
+    if (!seq) return;
+    int w = 0, h = 0;
+    previewSize(w, h);
+    const Us step = std::max<Us>(1000, framesToUs(1, seq->fps));
+    const Us horizon = secondsToUs(0.5);
+    for (const auto& track : seq->tracks) {
+        if (track.kind != TrackKind::Video || track.hidden || track.locked) continue;
+        const Clip* clip = seq->clipAt(track.id, pos);
+        if (!clip || clip->assetId.empty()) continue;
+        const MediaAsset* asset = project_.findAsset(clip->assetId);
+        if (!asset) continue;
+        MediaAsset effective = *asset;
+        if (holder_->resolver->shouldUseProxy(*asset)) {
+            effective.path = asset->proxyPath;
+            effective.kind = asset->kind == MediaKind::Audio ? MediaKind::Audio : MediaKind::Image;
+        }
+        const Us srcStart = clip->sourceTimeAt(pos);
+        const Us srcEnd = clip->sourceTimeAt(std::min(pos + horizon, clip->endUs()));
+        if (srcEnd > srcStart) prefetch_->prefetchRange(effective, srcStart, srcEnd, step, w, h);
+    }
+}
+
+Frame MainWindow::renderFrameAt(Us t, int w, int h) {
+    const Sequence* seq = project_.activeSequence();
+    if (!seq || !holder_->resolver) return {};
+    prefetchAhead(t);
+    FrameProvider provider = makeFrameProvider(*holder_->resolver);
+    if (gpuEnabled_ && gpu_) return gpu_->render(project_, *seq, t, provider, w, h);
+    return Compositor().render(project_, *seq, t, provider, w, h);
 }
 
 FrameProvider MainWindow::frameProvider() {

@@ -62,23 +62,38 @@ std::optional<Frame> generateThumbnail(const MediaAsset& asset, IDecoder& decode
 // the original ("<name>.proxy..."). Returns the proxy path written.
 std::optional<std::string> generateProxy(const MediaAsset& asset, IDecoder& decoder, double scale = 0.25);
 
+// Proxy selection: Off never uses a proxy; On always uses one when the asset
+// has one; Auto uses the proxy only during playback when the source is heavy
+// (>= autoProxyMinPixels), which keeps scrubbing/export on full quality.
+enum class ProxyPolicy { Off, On, Auto };
+
 // Resolver used by compositor/mixer/exporter: asset+source-time -> Frame/Audio,
-// honoring proxy preference and going through the frame cache.
+// honoring the proxy policy and going through the frame cache.
 class AssetResolver {
 public:
-    AssetResolver(const Project& project, IDecoder& decoder, FrameCache* cache = nullptr, bool useProxy = false)
-        : project_(project), decoder_(decoder), cache_(cache), useProxy_(useProxy) {}
+    AssetResolver(const Project& project, IDecoder& decoder, FrameCache* cache = nullptr,
+                  ProxyPolicy proxyPolicy = ProxyPolicy::Off)
+        : project_(project), decoder_(decoder), cache_(cache), proxyPolicy_(proxyPolicy) {}
     std::optional<Frame> frameAt(const MediaAsset& asset, Us sourceUs, int widthHint = 0, int heightHint = 0);
     std::optional<Frame> frameAt(const std::string& assetId, Us sourceUs, int widthHint = 0, int heightHint = 0);
     std::optional<AudioBuffer> audioRange(const MediaAsset& asset, Us startUs, Us endUs, int sampleRate, int channels);
     std::optional<AudioBuffer> audioRange(const std::string& assetId, Us startUs, Us endUs, int sampleRate, int channels);
     const Project& project() const { return project_; }
-    void setUseProxy(bool v) { useProxy_ = v; }
+    void setUseProxy(bool v) { proxyPolicy_ = v ? ProxyPolicy::On : ProxyPolicy::Off; }
+    void setProxyPolicy(ProxyPolicy p) { proxyPolicy_ = p; }
+    ProxyPolicy proxyPolicy() const { return proxyPolicy_; }
+    void setPlaybackActive(bool active) { playbackActive_ = active; }
+    bool playbackActive() const { return playbackActive_; }
+    void setAutoProxyMinPixels(int pixels) { autoProxyMinPixels_ = pixels; }
+    // True when frameAt() would read the asset's proxy right now.
+    bool shouldUseProxy(const MediaAsset& asset) const;
 private:
     const Project& project_;
     IDecoder& decoder_;
     FrameCache* cache_;
-    bool useProxy_;
+    ProxyPolicy proxyPolicy_ = ProxyPolicy::Off;
+    bool playbackActive_ = false;
+    int autoProxyMinPixels_ = 1280 * 720;
 };
 
 using FrameProvider = std::function<std::optional<Frame>(const MediaAsset&, Us, int, int)>;

@@ -494,9 +494,23 @@ std::optional<AudioBuffer> SoftwareDecoder::decodeAudio(const MediaAsset& asset,
 }
 
 // ---------------------------------------------------------------- resolver
+bool AssetResolver::shouldUseProxy(const MediaAsset& asset) const {
+    if (asset.proxyPath.empty()) return false;
+    switch (proxyPolicy_) {
+        case ProxyPolicy::On: return true;
+        case ProxyPolicy::Auto:
+            if (!playbackActive_) return false;
+            // "Heavy" source: a video above the configured pixel budget.
+            return asset.kind == MediaKind::Video && asset.width > 0 && asset.height > 0 &&
+                   static_cast<long long>(asset.width) * asset.height >= autoProxyMinPixels_;
+        case ProxyPolicy::Off: break;
+    }
+    return false;
+}
+
 std::optional<Frame> AssetResolver::frameAt(const MediaAsset& asset, Us sourceUs, int widthHint, int heightHint) {
     MediaAsset effective = asset;
-    if (useProxy_ && !asset.proxyPath.empty()) {
+    if (shouldUseProxy(asset)) {
         effective.path = asset.proxyPath;
         effective.kind = asset.kind == MediaKind::Audio ? MediaKind::Audio : MediaKind::Image;
     }
@@ -516,7 +530,7 @@ std::optional<Frame> AssetResolver::frameAt(const std::string& assetId, Us sourc
 }
 std::optional<AudioBuffer> AssetResolver::audioRange(const MediaAsset& asset, Us startUs, Us endUs, int sampleRate, int channels) {
     MediaAsset effective = asset;
-    if (useProxy_ && !asset.proxyPath.empty()) effective.path = asset.proxyPath;
+    if (shouldUseProxy(asset)) effective.path = asset.proxyPath;
     return decoder_.decodeAudio(effective, startUs, endUs, sampleRate, channels);
 }
 std::optional<AudioBuffer> AssetResolver::audioRange(const std::string& assetId, Us startUs, Us endUs, int sampleRate, int channels) {

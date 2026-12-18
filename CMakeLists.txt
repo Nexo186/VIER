@@ -28,6 +28,44 @@ endfunction()
 
 find_package(Threads REQUIRED)
 
+# ---------------------------------------------------------------- OpenGL (optional)
+option(VIER_GPU_COMPOSITOR "Build the OpenGL 4.5 GPU compositor when a GL context can be created" ON)
+set(VIER_HAS_GL OFF)
+set(VIER_HAS_EGL OFF)
+if(VIER_GPU_COMPOSITOR)
+    find_package(OpenGL QUIET)
+    if(WIN32 AND OpenGL_FOUND)
+        set(VIER_HAS_GL ON)
+    elseif(UNIX AND OpenGL_FOUND)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(EGL QUIET egl)
+        endif()
+        if(NOT EGL_FOUND)
+            find_path(EGL_INCLUDE_DIR EGL/egl.h)
+            find_library(EGL_LIBRARY egl)
+            if(EGL_INCLUDE_DIR AND EGL_LIBRARY)
+                set(EGL_FOUND TRUE)
+                set(EGL_INCLUDE_DIRS ${EGL_INCLUDE_DIR})
+                set(EGL_LIBRARIES ${EGL_LIBRARY})
+            endif()
+        endif()
+        if(EGL_FOUND)
+            set(VIER_HAS_GL ON)
+            set(VIER_HAS_EGL ON)
+        endif()
+    endif()
+endif()
+if(VIER_HAS_GL)
+    if(WIN32)
+        message(STATUS "VIER: OpenGL found -> GPU compositor enabled (offscreen WGL)")
+    else()
+        message(STATUS "VIER: OpenGL+EGL found -> GPU compositor enabled (offscreen EGL)")
+    endif()
+else()
+    message(STATUS "VIER: OpenGL context support not found -> CPU compositor only")
+endif()
+
 # ---------------------------------------------------------------- core
 add_library(vier_core
     core/src/time.cpp
@@ -50,6 +88,7 @@ add_library(vier_media
     media/src/frame_cache.cpp
     media/src/playback.cpp
     media/src/auto_decoder.cpp
+    media/src/prefetch.cpp
 )
 add_library(vier::media ALIAS vier_media)
 target_include_directories(vier_media PUBLIC media/include)
@@ -64,10 +103,23 @@ add_library(vier_render
     render/src/scopes.cpp
     render/src/text.cpp
     render/src/lut.cpp
+    render/src/gpu_compositor.cpp
 )
 add_library(vier::render ALIAS vier_render)
 target_include_directories(vier_render PUBLIC render/include)
 target_link_libraries(vier_render PUBLIC vier_core vier_media)
+if(VIER_HAS_GL)
+    target_compile_definitions(vier_render PUBLIC VIER_HAS_GL=1)
+    if(WIN32)
+        target_sources(vier_render PRIVATE render/src/gl_context_win32.cpp)
+        target_link_libraries(vier_render PRIVATE OpenGL::GL)
+    else()
+        target_sources(vier_render PRIVATE render/src/gl_context_egl.cpp)
+        target_compile_definitions(vier_render PUBLIC VIER_HAS_EGL=1)
+        target_include_directories(vier_render PRIVATE ${EGL_INCLUDE_DIRS})
+        target_link_libraries(vier_render PRIVATE OpenGL::GL ${EGL_LIBRARIES} ${CMAKE_DL_LIBS})
+    endif()
+endif()
 vier_target_warnings(vier_render)
 
 # ---------------------------------------------------------------- audio
@@ -154,11 +206,13 @@ if(VIER_BUILD_UI)
             ui/include/vier/ui/preview_widget.hpp
             ui/include/vier/ui/panels.hpp
             ui/include/vier/ui/dialogs.hpp
+            ui/include/vier/ui/preview_worker.hpp
             ui/src/main_window.cpp
             ui/src/timeline_widget.cpp
             ui/src/preview_widget.cpp
             ui/src/panels.cpp
             ui/src/dialogs.cpp
+            ui/src/preview_worker.cpp
         )
         add_library(vier::ui ALIAS vier_ui)
         target_include_directories(vier_ui PUBLIC ui/include)
@@ -180,6 +234,14 @@ endif()
 add_executable(vier app/main_cli.cpp)
 target_link_libraries(vier PRIVATE vier_core vier_media vier_render vier_audio vier_export)
 vier_target_warnings(vier)
+
+# ---------------------------------------------------------------- benchmark
+option(VIER_BUILD_BENCH "Build the vier_bench benchmark executable" ON)
+if(VIER_BUILD_BENCH)
+    add_executable(vier_bench bench/main.cpp)
+    target_link_libraries(vier_bench PRIVATE vier_core vier_media vier_render vier_audio vier_export)
+    vier_target_warnings(vier_bench)
+endif()
 
 # ---------------------------------------------------------------- tests
 if(VIER_BUILD_TESTS)

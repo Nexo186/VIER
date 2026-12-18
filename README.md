@@ -21,6 +21,7 @@ FFmpeg 8).
 build/linux-release/vier_tests   # 34 tests
 build/linux-release/vier sample ./demo
 build/linux-release/vier export demo/sample.vier.json demo/movie.mp4 --preset youtube_1080p
+build/linux-release/vier_bench   # CPU/GPU compositing, scrub and export benchmark
 build/linux-release/vier_gui     # Qt GUI (only built when Qt6 is found)
 ```
 
@@ -44,13 +45,20 @@ vcpkg-based builds.
   speed ramps, reverse, freeze frame; unlimited undo/redo (snapshot commands).
 - **Preview/playback**: J/K/L shuttle, frame stepping, loop, scrubbing,
   adaptive preview scale, safe margins, scopes (waveform/vectorscope/
-  histogram rendered by the same code the tests exercise). Audio is the
-  master clock when the Qt audio sink is active; otherwise a wall clock.
+  histogram rendered by the same code the tests exercise). Preview frames
+  render on a worker thread (`PreviewWorker`) with an async decode prefetch
+  ring, so the UI thread never blocks on decode or compositing; the GPU
+  compositor (OpenGL 4.5) is used when available and the CPU compositor is
+  the reference/fallback. Audio is the master clock when the Qt audio sink
+  is active; otherwise a wall clock.
 - **Effects/compositing**: transform (position/scale/rotation/anchor/crop),
   opacity, 15 blend modes, masks (rect/ellipse/polygon, feathered,
   inverted, keyframeable), chroma key, stabilization offsets + smoothing,
   blur/sharpen/glow, denoise, vignette, LUT (`.cube`, trilinear), effect
-  registry/plugin API (`registerEffect`).
+  registry/plugin API (`registerEffect`). The OpenGL 4.5 path ports
+  transform, masks, all blend modes, transitions, the color grade and the
+  chroma-key/brightness-contrast/saturation/vignette effects to GLSL; the
+  CPU compositor stays the reference implementation.
 - **Keyframes**: linear/hold/smoothstep/ease/bezier on clip, effect, mask
   and track parameters, with a curve editor widget in the inspector.
 - **Transitions**: cut, dissolve, wipe (featherable), slide/push, zoom, dip.
@@ -115,14 +123,24 @@ the documented standard-behavior decisions.
   on this Windows/MSYS2 toolchain (no `libclang_rt.asan` for the MinGW
   target ships in MSYS2's compiler-rt; GCC's `libasan` is likewise absent).
   The preset is expected to link and run on Linux GCC/Clang. **Not run.**
+- GPU compositor: golden-image tests against the CPU reference pass on this
+  machine (NVIDIA Quadro P1000, OpenGL 4.5) within the documented tolerance
+  (max channel diff ≤ 4): transform 1, mask 1, all 15 blend modes 0,
+  color grade 1, ported effects ≤ 1, transitions ≤ 1 (zoom at a
+  non-degenerate progress), full project render 1. The GL path skips
+  cleanly on machines without an OpenGL 4.5 context.
+- `vier_bench` (1920×1080, 3 layers, Quadro P1000): GPU 31.6 ms/frame
+  (31.7 fps), CPU 383 ms/frame (2.6 fps); scrub p95 34.4 ms GPU vs 387 ms
+  CPU; export of 1 s 1080p H.264+AAC took 12.06 s. Full table in
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Known limitations
 
-- **Performance targets unverified**: the compositor is a CPU software
-  renderer. 1080p30 with 3+ layers in real time on mid-range hardware was
-  **not** benchmarked and likely needs a GPU compositor (the preview widget
-  uploads finished frames to an OpenGL texture, but compositing itself is
-  CPU). Adaptive preview scaling is the mitigation provided.
+- **Performance is measured, not guaranteed**: see
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The GPU compositor reaches
+  31.7 fps at 1080p with 3 layers (p95 34.4 ms) on a Quadro P1000; the CPU
+  reference is ~2.6 fps. Export still uses the CPU compositor (~12 s per
+  1 s of 1080p).
 - GUI interaction paths (mouse drags on the timeline, dialogs, recording)
   are compile-verified and smoke-launched, but not manually tested in an
   interactive desktop session; treat GUI polish/bugfix iterations as needed.
@@ -136,9 +154,10 @@ the documented standard-behavior decisions.
   decode/encode paths were exercised on this machine (no suitable GPU
   workload was run). NVENC encoder selection is not implemented; encoding
   uses libx264/native encoders.
-- Multicam editing (model + angle switching) has no dedicated GUI panel;
-  angles are switched via clip data/APIs. Proxy *generation* is implemented
-  and tested; the GUI has no proxy toggle (resolver flag exists).
+- Proxy media is a downscaled still frame per asset (`generateProxy` writes
+  a PPM thumbnail or resampled WAV), not a full-motion proxy; it is used
+  automatically for heavy sources during playback (toggle in the transport
+  bar, "Force Proxies" in the View menu).
 - Speed ramps use trapezoidal integration (64 steps) and are ignored under
   reverse playback (documented simplification). Ripple operations affect
   the edited track (and, for `rippleShiftAllTracks`, optionally all tracks
@@ -189,17 +208,19 @@ Status key: ✅ done and verified · 🚧 implemented, verification pending ·
   compile-verified + offscreen smoke-launched.
 - [ ] 🚧 **Sanitizer CI run on Linux** — ASan/UBSan preset compiles here
   but cannot link on this Windows/MSYS2 toolchain; run on Linux GCC/Clang.
-- [ ] ⬜ **GPU compositor** — move compositing to OpenGL/Vulkan shaders to
-  hit 1080p30 × 3+ layers (CPU renderer measured ~13 s for 1 s 1080p
-  export); preview already uploads frames to a GL texture.
-- [ ] ⬜ **Benchmark harness** — repeatable playback/export timings +
-  scrub-latency measurement in CI.
+- [x] ✅ **GPU compositor** — OpenGL 4.5 path behind the render interface
+  with GLSL transform/mask/blend/transition/color/effect ports, CPU
+  reference fallback and golden-image tests; measured 31.7 fps at 1080p
+  with 3 layers (see `docs/PERFORMANCE.md`).
+- [x] ✅ **Benchmark harness** — `vier_bench` measures CPU/GPU compositing,
+  scrub latency, warm/cold decode and a full 1080p export; results in
+  `docs/PERFORMANCE.md`.
 - [ ] ⬜ **Hardware encode selection** — NVENC (and VAAPI/VideoToolbox)
   encoder paths alongside libx264; HW decode is attempted with software
   fallback but untested on real GPUs.
-- [ ] ⬜ **GUI gaps** — multicam angle panel, proxy toggle in UI,
-  curve-editor undo steps, feature-tracked stabilization, Qt-native
-  full-fidelity text rendering (replacing the bitmap font).
+- [ ] ⬜ **GUI gaps** — curve-editor undo steps, feature-tracked
+  stabilization, Qt-native full-fidelity text rendering (replacing the
+  bitmap font).
 - [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds, AppImage
   build in CI (script ready in `scripts/package-appimage.sh`), signed
   Windows installer (NSIS config ready), tagged releases.

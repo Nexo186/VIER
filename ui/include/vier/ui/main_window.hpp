@@ -8,6 +8,9 @@
 #include "vier/media/auto_decoder.hpp"
 #include "vier/media/frame_cache.hpp"
 #include "vier/media/playback.hpp"
+#include "vier/media/prefetch.hpp"
+#include "vier/render/gpu_compositor.hpp"
+#include "vier/ui/preview_worker.hpp"
 
 #include <QMainWindow>
 #include <memory>
@@ -16,6 +19,8 @@ class QTimer;
 class QVBoxLayout;
 class QAudioSink;
 class QAudioSource;
+class QToolButton;
+class QAction;
 
 namespace vier {
 
@@ -26,6 +31,7 @@ class InspectorWidget;
 class ColorPanelWidget;
 class AudioMixerWidget;
 class ScopesWidget;
+class MulticamWidget;
 class ExportDialog;
 
 class MainWindow : public QMainWindow {
@@ -44,6 +50,12 @@ private:
     void refreshAll();
     void updatePlayhead(Us us, bool refreshFrame = true);
     void renderCurrentFrame();
+    void requestPreview(Us t);
+    void initGpu();
+    void updateProxyPolicy();
+    void prefetchAhead(Us pos);
+    void previewSize(int& w, int& h) const;
+    Frame renderFrameAt(Us t, int w, int h);
     void saveProject(bool asCopy = false);
     void importMediaFiles(const QStringList& paths);
     void startExport();
@@ -89,6 +101,15 @@ private:
     ColorPanelWidget* colorPanel_ = nullptr;
     AudioMixerWidget* mixerPanel_ = nullptr;
     ScopesWidget* scopes_ = nullptr;
+    MulticamWidget* multicam_ = nullptr;
+    QToolButton* proxyButton_ = nullptr;
+    QAction* forceProxyAction_ = nullptr;
+    QAction* gpuAction_ = nullptr;
+    std::unique_ptr<PrefetchRing> prefetch_;
+    std::unique_ptr<GpuCompositor> gpu_;
+    std::unique_ptr<PreviewWorker> previewWorker_;
+    std::uint64_t latestPreviewId_ = 0;
+    bool gpuEnabled_ = true;
     bool previewScaleApplied_ = false;
 };
 

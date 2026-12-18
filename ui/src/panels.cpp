@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -507,6 +508,112 @@ void ScopesWidget::paintEvent(QPaintEvent*) {
     Scopes scopes = computeScopes(frame_);
     Frame img = renderScopeImage(scopes, type_, std::max(2, width()), std::max(2, height()));
     p.drawImage(0, 0, frameToImage(img));
+}
+
+// ---------------------------------------------------------------- Multicam
+MulticamWidget::MulticamWidget(QWidget* parent) : QWidget(parent) {
+    auto* layout = new QVBoxLayout(this);
+    group_ = new QLabel(tr("Select a multicam clip"), this);
+    group_->setWordWrap(true);
+    layout->addWidget(group_);
+    angles_ = new QVBoxLayout();
+    layout->addLayout(angles_);
+
+    assignRow_ = new QWidget(this);
+    auto* row = new QHBoxLayout(assignRow_);
+    row->setContentsMargins(0, 0, 0, 0);
+    asset_ = new QComboBox(assignRow_);
+    angleSpin_ = new QSpinBox(assignRow_);
+    angleSpin_->setRange(0, 15);
+    auto* assign = new QPushButton(tr("Assign"), assignRow_);
+    row->addWidget(asset_, 1);
+    row->addWidget(angleSpin_);
+    row->addWidget(assign);
+    layout->addWidget(assignRow_);
+    layout->addStretch(1);
+    connect(assign, &QPushButton::clicked, this, [this] {
+        if (!project_ || !sequence_ || clipId_.empty() || !asset_->currentData().isValid()) return;
+        Clip* clip = sequence_->findClip(clipId_);
+        if (!clip) return;
+        Sequence before = *sequence_;
+        std::string assetId = asset_->currentData().toString().toStdString();
+        if (!timeline::switchMulticamAngle(*sequence_, clipId_, angleSpin_->value(), assetId)) return;
+        Sequence after = *sequence_;
+        if (history_) history_->pushExecuted(std::make_unique<SequenceSnapshotCommand>(
+            *project_, sequence_->id, "assign multicam angle", before, after));
+        refresh();
+        emit changed();
+    });
+    assignRow_->setEnabled(false);
+}
+
+void MulticamWidget::attach(Project* project, History* history, Sequence* sequence) {
+    project_ = project;
+    history_ = history;
+    sequence_ = sequence;
+    refresh();
+}
+
+void MulticamWidget::setSelectedClip(const std::string& clipId) {
+    clipId_ = clipId;
+    refresh();
+}
+
+void MulticamWidget::refresh() {
+    QLayoutItem* item;
+    while ((item = angles_->takeAt(0)) != nullptr) {
+        delete item->widget();
+        delete item;
+    }
+    asset_->clear();
+    const Clip* clip = (sequence_ && !clipId_.empty()) ? sequence_->findClip(clipId_) : nullptr;
+    if (!clip) {
+        group_->setText(tr("Select a multicam clip"));
+        assignRow_->setEnabled(false);
+        return;
+    }
+    if (clip->multicamAssets.empty() && clip->multicamGroupId.empty()) {
+        group_->setText(tr("Clip \"%1\" is not a multicam clip").arg(QString::fromStdString(clip->name)));
+        assignRow_->setEnabled(false);
+        return;
+    }
+    group_->setText(tr("Group %1 · current angle %2")
+                        .arg(QString::fromStdString(clip->multicamGroupId.empty() ? ("mc-" + clip->id) : clip->multicamGroupId))
+                        .arg(clip->multicamAngle + 1));
+    // One button per known angle.
+    std::vector<int> angles;
+    for (const auto& kv : clip->multicamAssets) {
+        try { angles.push_back(std::stoi(kv.first)); } catch (...) {}
+    }
+    std::sort(angles.begin(), angles.end());
+    for (int angle : angles) {
+        auto it = clip->multicamAssets.find(std::to_string(angle));
+        std::string assetId = it == clip->multicamAssets.end() ? "" : it->second;
+        const MediaAsset* asset = project_ ? project_->findAsset(assetId) : nullptr;
+        QString label = tr("Angle %1: %2").arg(angle + 1).arg(
+            asset ? QString::fromStdString(asset->name) : QString::fromStdString(assetId));
+        auto* b = new QPushButton(label, this);
+        b->setCheckable(true);
+        b->setChecked(angle == clip->multicamAngle);
+        connect(b, &QPushButton::clicked, this, [this, angle] { switchAngle(angle); });
+        angles_->addWidget(b);
+    }
+    if (project_) {
+        for (const auto& a : project_->assets)
+            asset_->addItem(QString::fromStdString(a.name), QString::fromStdString(a.id));
+    }
+    assignRow_->setEnabled(true);
+}
+
+void MulticamWidget::switchAngle(int angle) {
+    if (!project_ || !sequence_ || clipId_.empty()) return;
+    Sequence before = *sequence_;
+    if (!timeline::switchMulticamAngle(*sequence_, clipId_, angle, "")) return;
+    Sequence after = *sequence_;
+    if (history_) history_->pushExecuted(std::make_unique<SequenceSnapshotCommand>(
+        *project_, sequence_->id, "switch multicam angle", before, after));
+    refresh();
+    emit changed();
 }
 
 } // namespace vier

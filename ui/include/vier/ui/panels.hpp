@@ -15,6 +15,7 @@ class QComboBox;
 class QLabel;
 class QSlider;
 class QDoubleSpinBox;
+class QSpinBox;
 class QVBoxLayout;
 
 namespace vier {
@@ -128,6 +129,30 @@ private:
     Frame frame_;
     std::string type_ = "waveform";
     bool hasFrame_ = false;
+};
+
+// Multicam angle switcher: shows the selected clip's angle group and lets the
+// editor cut between angles (with undo), and assign bin assets to angles.
+class MulticamWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit MulticamWidget(QWidget* parent = nullptr);
+    void attach(Project* project, History* history, Sequence* sequence);
+    void setSelectedClip(const std::string& clipId);
+    void refresh();
+signals:
+    void changed();
+private:
+    void switchAngle(int angle);
+    Project* project_ = nullptr;
+    History* history_ = nullptr;
+    Sequence* sequence_ = nullptr;
+    std::string clipId_;
+    QLabel* group_ = nullptr;
+    QVBoxLayout* angles_ = nullptr;
+    QComboBox* asset_ = nullptr;
+    QSpinBox* angleSpin_ = nullptr;
+    QWidget* assignRow_ = nullptr;
 };
 
 QImage frameToImage(const Frame& frame);

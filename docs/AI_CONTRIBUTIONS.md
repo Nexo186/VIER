@@ -145,7 +145,38 @@ recovery cases, `.github/workflows/ci.yml`, packaging/icon assets,
 `README.md`, `docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md`,
 `docs/GUI_TEST_PLAN.md`, `THIRD_PARTY.md`, `ASSETS.md`, this log.
 
+**Phase 10 (GPU compositing and performance):**
+- `render/include/vier/render/gpu_compositor.hpp`,
+  `render/src/gpu_compositor.cpp`, `render/src/gl_context.hpp`,
+  `render/src/gl_context_win32.cpp`, `render/src/gl_context_egl.cpp`:
+  offscreen OpenGL 4.5 core context (WGL on Windows, EGL on Linux, previous
+  context saved/restored) and a GPU compositor with GLSL ports of clip
+  transform, rect/ellipse/polygon masks with feather/invert, all 15 blend
+  modes, cut/dissolve/wipe/slide/zoom/dip transitions, the color grade and
+  the brightness-contrast/saturation/vignette/chroma-key effects. Effects
+  without a GLSL port are applied on the CPU between GPU passes; CPU
+  compositor remains the reference and automatic fallback.
+- `media/include/vier/media/prefetch.hpp`, `media/src/prefetch.cpp`:
+  bounded async decode ring on a worker pool filling the FrameCache, dedupe,
+  generation-based cancellation; `AssetResolver` gained a `ProxyPolicy`
+  (Off/On/Auto) that selects proxies automatically for heavy video sources
+  during playback.
+- `ui/`: `PreviewWorker` (preview render on a worker thread with its own GL
+  context and a project snapshot per job, latest request wins), proxy toggle
+  in the transport bar, GPU compositing toggle in the View menu.
+- `bench/main.cpp`: `vier_bench` measuring CPU/GPU compositing, scrub
+  latency, warm/cold decode and a 1080p export; `docs/PERFORMANCE.md`.
+- `tests/test_render.cpp`: golden-image tests comparing GPU output against
+  the CPU reference (max channel diff ≤ 4, mean ≤ 1.0); `tests/test_media.cpp`:
+  prefetch-ring and proxy-policy tests.
+
 **Commits:** see the phase commits below (every commit carries
 `AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).
+
+**Verification (Phase 10):** full MSYS2 GCC 15.2 + Qt 6.10 + FFmpeg 8 build;
+41 test cases / 374+ checks pass including GPU golden images on an NVIDIA
+Quadro P1000 (OpenGL 4.5); `vier_bench` measured 31.7 fps GPU vs 2.6 fps
+CPU at 1080p × 3 layers, scrub p95 34.4 ms; GUI offscreen smoke launch
+exits 0.
 
 **Human review status:** not yet reviewed.
