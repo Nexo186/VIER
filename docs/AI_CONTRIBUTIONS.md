@@ -106,3 +106,27 @@ re-checked against the commit history at the end of the work:
 - Commits verified: `62f1af5` (Phases 1–8 headless), `ca97176` (GUI —
   Phases 1/4/9), `4848be2` (PNG/speed-ramp/nested polish), `09905fc`
   (Phase 9 docs/packaging).
+
+## 2026-12-18 — Muse Ember 1.1 Free (provider: opencode), GitHub publication
+
+**Task:** Push the repository to GitHub as a public repo with a checklist
+roadmap in the README.
+
+**Files changed:** `README.md` (new "Roadmap" checklist section: completed
+Phases 1–9 checked with verification status, v0.2+ items unchecked —
+interactive GUI QA, Linux sanitizer CI, GPU compositor, benchmarks,
+hardware encode, GUI gaps, cross-platform CI/releases, icon), this log
+(this entry). No code changes.
+
+**AI disclosure check (phase-end rule):** README AI Disclosure table
+already contains this model's row (Phases 1–9, not yet reviewed) — no new
+row needed for the same model continuing; this log entry records the
+session. Both confirmed current before the commit.
+
+**Decisions:** repo created public as `muhammodnader-design/VIER` per user
+choice; branch `master` pushed as `main`.
+
+**Verification:** docs-only change; no code rebuilt. Push verified by
+`git ls-remote` / `gh repo view` after pushing.
+
+**Human review status:** not yet reviewed.

@@ -150,6 +150,61 @@ the documented standard-behavior decisions.
 - Stabilization is offset-based (measured/smoothed translations), not
   feature-tracked optical stabilization.
 
+## Roadmap
+
+Status key: ✅ done and verified · 🚧 implemented, verification pending ·
+⬜ not started. Ends-of-phase AI disclosure checks (README table +
+`docs/AI_CONTRIBUTIONS.md`) are part of every phase below.
+
+### Completed phases
+
+- [x] ✅ **Phase 1 — Skeleton:** CMake modular targets + presets, logging,
+  test harness, Qt window with dockable panels.
+- [x] ✅ **Phase 2 — Media pipeline:** import/probe (software + FFmpeg),
+  decode, frame cache, thumbnails, waveforms, proxies.
+- [x] ✅ **Phase 3 — Timeline model + UI:** drag/trim/ripple/roll/slip/slide,
+  razor, snapping, markers, multi-select, copy/paste, ripple delete,
+  lock/mute/solo, nested sequences, multicam data model, speed ramp/
+  reverse/freeze, unlimited undo/redo.
+- [x] ✅ **Phase 4 — Playback:** JKL shuttle, frame stepping, loop,
+  scrubbing, adaptive preview resolution, safe margins, scopes; audio is
+  master clock when the Qt audio sink is active.
+- [x] ✅ **Phase 5 — Effects/compositing:** transform, opacity, blend modes,
+  masks (animated), chroma key, stabilization offsets, blur/sharpen/glow,
+  LUT, bezier keyframes + curve editor, transitions.
+- [x] ✅ **Phase 6 — Color/text:** wheels/HSL/curves/LUT pipeline, scopes,
+  titles/lower-thirds, shapes, SRT/VTT/ASS subtitle conversion + burn-in.
+- [x] ✅ **Phase 7 — Audio:** mixer (gain/pan/keyframed volume), EQ,
+  compressor, noise reduction, fades/crossfades, meters, voice-over.
+- [x] ✅ **Phase 8 — Export:** presets (YouTube/social/ProRes/DNxHR/GIF/…),
+  software WAV/AVI/PPM/PNG paths, FFmpeg encode, background queue, frame
+  export.
+- [x] ✅ **Phase 9 — Polish (v0.1.0):** crash recovery/autosave, customizable
+  shortcuts, workspaces, preferences, CPack packaging, GitHub release.
+
+### Next (v0.2+)
+
+- [ ] 🚧 **Interactive GUI QA pass** — manual desktop session over every
+  workflow (timeline drags, dialogs, recording); currently only
+  compile-verified + offscreen smoke-launched.
+- [ ] 🚧 **Sanitizer CI run on Linux** — ASan/UBSan preset compiles here
+  but cannot link on this Windows/MSYS2 toolchain; run on Linux GCC/Clang.
+- [ ] ⬜ **GPU compositor** — move compositing to OpenGL/Vulkan shaders to
+  hit 1080p30 × 3+ layers (CPU renderer measured ~13 s for 1 s 1080p
+  export); preview already uploads frames to a GL texture.
+- [ ] ⬜ **Benchmark harness** — repeatable playback/export timings +
+  scrub-latency measurement in CI.
+- [ ] ⬜ **Hardware encode selection** — NVENC (and VAAPI/VideoToolbox)
+  encoder paths alongside libx264; HW decode is attempted with software
+  fallback but untested on real GPUs.
+- [ ] ⬜ **GUI gaps** — multicam angle panel, proxy toggle in UI,
+  curve-editor undo steps, feature-tracked stabilization, Qt-native
+  full-fidelity text rendering (replacing the bitmap font).
+- [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds, AppImage
+  build in CI (script ready in `scripts/package-appimage.sh`), signed
+  Windows installer (NSIS config ready), tagged releases.
+- [ ] ⬜ **Designed icon/branding** — replace the placeholder AppImage icon.
+
 ## AI Disclosure
 
 This software was built with AI assistance. The codebase, tests, and docs
