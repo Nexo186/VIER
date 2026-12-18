@@ -48,5 +48,7 @@ struct Frame {
 // the software pipeline and by tests. Real formats go through FFmpeg/Qt.
 bool writePpm(const Frame& frame, const std::string& path);
 bool readPpm(const std::string& path, Frame& out);
+// Minimal PNG writer (stored DEFLATE blocks — valid PNG, no zlib dependency).
+bool writePng(const Frame& frame, const std::string& path);
 
 } // namespace vier

@@ -42,7 +42,7 @@ struct RenderFixture {
         project.assets.push_back(a);
     }
     AudioProvider provider() {
-        return [this](const MediaAsset&, Us s, Us e, int sr, int ch) {
+        return [](const MediaAsset&, Us s, Us e, int sr, int ch) {
             // SoftwareDecoder would read a file; instead synthesize the tone here.
             (void)s; (void)e; (void)sr; (void)ch;
             AudioBuffer tone = makeToneBuffer(6.0);

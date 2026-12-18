@@ -95,17 +95,51 @@ struct Clip {
 
     Us endUs() const { return startUs + durationUs; }
     bool contains(Us t) const { return t >= startUs && t < startUs + durationUs; }
+    // Speed at local time: keyframed "speed" track wins over the constant.
+    double speedAt(Us localUs) const {
+        auto it = params.find("speed");
+        if (it != params.end() && !it->second.empty()) return std::max(0.0, it->second.eval(localUs));
+        return speed;
+    }
+    bool hasSpeedRamp() const {
+        auto it = params.find("speed");
+        return it != params.end() && it->second.keys.size() >= 2;
+    }
+    // Integrated source microseconds for a local timeline span (speed ramp).
+    Us integratedSourceUs(Us localUs) const {
+        if (!hasSpeedRamp()) return secondsToUs(usToSeconds(localUs) * speed);
+        const int steps = 64;
+        double totalSec = usToSeconds(localUs);
+        double sum = 0.0;
+        for (int i = 0; i <= steps; ++i) {
+            double frac = static_cast<double>(i) / steps;
+            double w = (i == 0 || i == steps) ? 0.5 : 1.0;
+            sum += w * speedAt(secondsToUs(frac * totalSec));
+        }
+        return secondsToUs(sum * totalSec / steps);
+    }
     // Map a timeline time to source time, honoring speed / reverse / freeze.
+    // Speed ramps (keyframed "speed") integrate; reverse playback uses the
+    // constant-speed mirror (documented simplification).
     Us sourceTimeAt(Us timelineUs) const {
         if (freeze) return freezeSourceUs;
-        double localSec = usToSeconds(timelineUs - startUs);
+        Us local = timelineUs - startUs;
         double srcDurSec = usToSeconds(durationUs) * speed;
-        double srcSec = usToSeconds(sourceInUs) + localSec * speed;
-        if (reverse) srcSec = usToSeconds(sourceInUs) + srcDurSec - localSec * speed;
+        double srcSec;
+        if (reverse) {
+            srcSec = usToSeconds(sourceInUs) + srcDurSec - usToSeconds(local) * speed;
+        } else if (hasSpeedRamp()) {
+            srcSec = usToSeconds(sourceInUs) + usToSeconds(integratedSourceUs(local));
+        } else {
+            srcSec = usToSeconds(sourceInUs) + usToSeconds(local) * speed;
+        }
         if (srcSec < 0) srcSec = 0;
         return secondsToUs(srcSec);
     }
-    Us sourceDurationUs() const { return secondsToUs(usToSeconds(durationUs) * speed); }
+    Us sourceDurationUs() const {
+        if (reverse) return secondsToUs(usToSeconds(durationUs) * speed);
+        return integratedSourceUs(durationUs);
+    }
     double param(const std::string& name, Us localUs, double fallback) const {
         auto it = params.find(name);
         if (it != params.end() && !it->second.empty()) return it->second.eval(localUs);

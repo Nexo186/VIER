@@ -133,6 +133,42 @@ TEST_CASE(render_scopes_and_text) {
     CHECK(canvas.pixel(25, 15)[0] > 200);
 }
 
+TEST_CASE(render_nested_sequence_and_stabilization) {
+    // Stabilization offsets: a jitter spike is pulled toward the smoothed path.
+    std::vector<std::pair<double, double>> measured = {{0, 0}, {0, 0}, {10, 0}, {0, 0}, {0, 0}};
+    auto offsets = stabilizationOffsets(measured, 1);
+    CHECK(offsets[2].first < -3.0); // spike at index 2 gets corrected back
+    CHECK_NEAR(offsets[0].first, 0.0, 0.01);
+
+    // Nested sequence: inner sequence rendered into an outer clip.
+    Project inner = Project::createDefault("Inner");
+    Sequence* iseq = inner.activeSequence();
+    iseq->width = 32;
+    iseq->height = 24;
+    MediaAsset ia;
+    ia.id = inner.newId("asset");
+    ia.kind = MediaKind::Video;
+    inner.assets.push_back(ia);
+    timeline::addClip(*iseq, iseq->tracks[0].id, ia.id, 0, 0, secondsToUs(2), inner);
+
+    Project outer = Project::createDefault("Outer");
+    outer.sequences.front().width = 32;
+    outer.sequences.front().height = 24;
+    outer.assets.push_back(ia); // assets are project-level; nested clips resolve here
+    iseq->id = "seq-inner"; // avoid collision with outer's own seq-1
+    outer.sequences.push_back(*iseq);
+    std::string innerSeqId = iseq->id;
+    Sequence* oseq = outer.activeSequence(); // re-fetched: push_back may reallocate
+    std::string clipId = timeline::addClip(*oseq, oseq->tracks[0].id, "", 0, 0, secondsToUs(2), outer);
+    Clip* clip = oseq->findClip(clipId);
+    REQUIRE(clip != nullptr);
+    clip->nestedSequenceId = innerSeqId;
+    FrameProvider provider = [&](const MediaAsset&, Us, int w, int h) { return Frame::solid(w, h, 0, 200, 0); };
+    Compositor comp;
+    Frame out = comp.render(outer, *oseq, secondsToUs(1), provider, 32, 24);
+    CHECK(out.pixelF(16, 12)[1] > 0.5); // green from the nested clip
+}
+
 TEST_CASE(render_compositor_layers_transitions_masks) {
     Project p = Project::createDefault("R");
     Sequence* seq = p.activeSequence();

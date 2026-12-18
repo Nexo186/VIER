@@ -181,6 +181,105 @@ bool readPpm(const std::string& path, Frame& out) {
     return true;
 }
 
+bool writePng(const Frame& frame, const std::string& path) {
+    if (frame.empty()) return false;
+    // CRC32 (PNG) + Adler32 (zlib) tables computed on the fly.
+    static std::uint32_t crcTable[256];
+    static bool crcReady = false;
+    if (!crcReady) {
+        for (std::uint32_t n = 0; n < 256; ++n) {
+            std::uint32_t c = n;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            crcTable[n] = c;
+        }
+        crcReady = true;
+    }
+    auto crc32 = [&](const unsigned char* data, std::size_t len, std::uint32_t crc) {
+        for (std::size_t i = 0; i < len; ++i) crc = crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
+        return crc;
+    };
+    // Raw image data: filter byte 0 + RGBA per row.
+    std::vector<unsigned char> raw;
+    raw.reserve(static_cast<std::size_t>(frame.height) * (1 + static_cast<std::size_t>(frame.width) * 4));
+    for (int y = 0; y < frame.height; ++y) {
+        raw.push_back(0);
+        for (int x = 0; x < frame.width; ++x) {
+            auto p = frame.pixel(x, y);
+            raw.push_back(p[0]);
+            raw.push_back(p[1]);
+            raw.push_back(p[2]);
+            raw.push_back(p[3]);
+        }
+    }
+    // zlib stream of stored (uncompressed) DEFLATE blocks.
+    std::vector<unsigned char> idat;
+    idat.push_back(0x78);
+    idat.push_back(0x01);
+    std::uint32_t adlerA = 1, adlerB = 0;
+    std::size_t off = 0;
+    while (true) {
+        std::size_t chunk = std::min<std::size_t>(65535, raw.size() - off);
+        bool last = off + chunk >= raw.size();
+        idat.push_back(last ? 0x01 : 0x00);
+        idat.push_back(static_cast<unsigned char>(chunk & 0xFF));
+        idat.push_back(static_cast<unsigned char>((chunk >> 8) & 0xFF));
+        std::size_t nlen = ~chunk & 0xFFFF;
+        idat.push_back(static_cast<unsigned char>(nlen & 0xFF));
+        idat.push_back(static_cast<unsigned char>((nlen >> 8) & 0xFF));
+        idat.insert(idat.end(), raw.begin() + static_cast<std::ptrdiff_t>(off), raw.begin() + static_cast<std::ptrdiff_t>(off + chunk));
+        off += chunk;
+        if (last) break;
+    }
+    for (unsigned char b : raw) {
+        adlerA = (adlerA + b) % 65521;
+        adlerB = (adlerB + adlerA) % 65521;
+    }
+    std::uint32_t adler = (adlerB << 16) | adlerA;
+    idat.push_back(static_cast<unsigned char>((adler >> 24) & 0xFF));
+    idat.push_back(static_cast<unsigned char>((adler >> 16) & 0xFF));
+    idat.push_back(static_cast<unsigned char>((adler >> 8) & 0xFF));
+    idat.push_back(static_cast<unsigned char>(adler & 0xFF));
+
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    const unsigned char pngSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    out.write(reinterpret_cast<const char*>(pngSig), 8);
+    auto writeChunk = [&](const char* type, const std::vector<unsigned char>& data) {
+        std::uint32_t len = static_cast<std::uint32_t>(data.size());
+        unsigned char lenBytes[4] = {static_cast<unsigned char>((len >> 24) & 0xFF), static_cast<unsigned char>((len >> 16) & 0xFF),
+                                     static_cast<unsigned char>((len >> 8) & 0xFF), static_cast<unsigned char>(len & 0xFF)};
+        out.write(reinterpret_cast<char*>(lenBytes), 4);
+        out.write(type, 4);
+        if (!data.empty()) out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        std::uint32_t crc = 0xFFFFFFFFu;
+        crc = crc32(reinterpret_cast<const unsigned char*>(type), 4, crc);
+        if (!data.empty()) crc = crc32(data.data(), data.size(), crc);
+        crc ^= 0xFFFFFFFFu;
+        unsigned char crcBytes[4] = {static_cast<unsigned char>((crc >> 24) & 0xFF), static_cast<unsigned char>((crc >> 16) & 0xFF),
+                                     static_cast<unsigned char>((crc >> 8) & 0xFF), static_cast<unsigned char>(crc & 0xFF)};
+        out.write(reinterpret_cast<char*>(crcBytes), 4);
+    };
+    std::vector<unsigned char> ihdr;
+    auto put32 = [&](std::uint32_t v) {
+        ihdr.push_back(static_cast<unsigned char>((v >> 24) & 0xFF));
+        ihdr.push_back(static_cast<unsigned char>((v >> 16) & 0xFF));
+        ihdr.push_back(static_cast<unsigned char>((v >> 8) & 0xFF));
+        ihdr.push_back(static_cast<unsigned char>(v & 0xFF));
+    };
+    put32(static_cast<std::uint32_t>(frame.width));
+    put32(static_cast<std::uint32_t>(frame.height));
+    ihdr.push_back(8); // bit depth
+    ihdr.push_back(6); // color type RGBA
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    writeChunk("IHDR", ihdr);
+    writeChunk("IDAT", idat);
+    writeChunk("IEND", {});
+    out.flush();
+    return static_cast<bool>(out);
+}
+
 // ---------------------------------------------------------------- probing
 std::vector<std::string> listImageSequenceFiles(const std::string& folderPath) {
     std::vector<std::string> files;
@@ -250,6 +349,13 @@ MediaAsset probeAsset(const std::string& path) {
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".webp") {
         a.kind = MediaKind::Image;
         a.durationUs = secondsToUs(5.0);
+#ifdef VIER_HAS_FFMPEG
+        if (auto probed = probeWithFfmpeg(path)) {
+            a.width = probed->width;
+            a.height = probed->height;
+            a.fps = probed->fps;
+        }
+#endif
         return a;
     }
 #ifdef VIER_HAS_FFMPEG

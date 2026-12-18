@@ -138,6 +138,19 @@ TEST_CASE(timeline_multicam_and_markers) {
     CHECK(timeline::removeTransition(*f.seq, tr));
 }
 
+TEST_CASE(timeline_speed_ramp) {
+    Fixture f;
+    std::string a = f.addAt(0, 4 * S);
+    Clip* c = f.seq->findClip(a);
+    REQUIRE(c != nullptr);
+    c->params["speed"].insert(0, 1.0, Easing::Linear);
+    c->params["speed"].insert(4 * S, 3.0, Easing::Linear);
+    // Average speed over the ramp is 2x, so 4s of timeline consumes 8s of source.
+    CHECK_NEAR(usToSeconds(c->sourceDurationUs()), 8.0, 0.05);
+    CHECK_NEAR(usToSeconds(c->sourceTimeAt(4 * S)), 8.0, 0.05);
+    CHECK(c->sourceTimeAt(2 * S) > 2 * S); // accelerating: past the constant-speed point mid-clip
+}
+
 TEST_CASE(timeline_undo_redo_snapshot) {
     Fixture f;
     History history;

@@ -162,7 +162,9 @@ ExportResult ExportService::exportFrame(const Project& project, const std::strin
     Compositor compositor;
     Frame f = compositor.render(project, *seq, timeUs, frameProvider, seq->width, seq->height);
     ensureParentDir(outputPath);
-    if (!writePpm(f, outputPath)) { result.error = "failed to write frame: " + outputPath; return result; }
+    bool isPng = outputPath.size() >= 4 && outputPath.compare(outputPath.size() - 4, 4, ".png") == 0;
+    bool written = isPng ? writePng(f, outputPath) : writePpm(f, outputPath);
+    if (!written) { result.error = "failed to write frame: " + outputPath; return result; }
     result.success = true;
     result.framesWritten = 1;
     return result;

@@ -124,6 +124,23 @@ TEST_CASE(export_wav_and_avi_and_frames) {
     auto single = svc.exportFrame(f.project, "", secondsToUs(0.5), (f.dir / "poster.ppm").string(), makeFrameProvider(*f.resolver));
     CHECK(single.success);
     CHECK(fileStartsWith((f.dir / "poster.ppm").string(), "P6", 2));
+    auto png = svc.exportFrame(f.project, "", secondsToUs(0.5), (f.dir / "poster.png").string(), makeFrameProvider(*f.resolver));
+    CHECK(png.success);
+    // PNG magic bytes 89 50 4E 47.
+    {
+        std::ifstream in((f.dir / "poster.png").string(), std::ios::binary);
+        unsigned char sig[4] = {};
+        in.read(reinterpret_cast<char*>(sig), 4);
+        CHECK(sig[0] == 0x89 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G');
+    }
+#ifdef VIER_HAS_FFMPEG
+    // The stored-block PNG must decode in FFmpeg (probe sees the image size).
+    {
+        MediaAsset probed = probeAsset((f.dir / "poster.png").string());
+        CHECK_EQ(probed.width, 64);
+        CHECK_EQ(probed.height, 48);
+    }
+#endif
 }
 
 TEST_CASE(export_queue_runs_background) {
