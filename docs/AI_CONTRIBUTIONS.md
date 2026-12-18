@@ -51,7 +51,7 @@ specification (C++20, CMake, Qt 6, FFmpeg), working autonomously in phases.
 1. `feat: core/media/render/audio/export libraries, CLI, and test suite (phases 1-8 headless)`
 2. `feat: Qt6 GUI - main window, timeline, GL preview, panels, dialogs (phases 1,4,9)`
 3. `feat: PNG frame export, keyframed speed ramps, nested/stabilization tests`
-4. Final polish/docs commit (this entry's session continues below).
+4. `docs+packaging: README/AI disclosure, architecture, CPack ZIP with Qt deployment, AppImage script (phase 9)`
 
 **Key decisions made (also in docs/ARCHITECTURE.md):**
 - CPU software compositor as the always-available renderer; Qt preview
@@ -85,3 +85,24 @@ bitmap-font text, no NVENC selection, multicam/proxy GUI gaps, export
 queue resolver TSan wart, curve-drag undo granularity).
 
 **Human review status:** not yet reviewed (no human reviewer recorded).
+
+## Phase-end AI disclosure confirmation — 2026-12-18 (follow-up)
+
+At the user's request, the README "AI Disclosure" table and this log were
+re-checked against the commit history at the end of the work:
+
+- README "AI Disclosure" table: present, one row for this model
+  (Muse Ember 1.1 Free, opencode, Phases 1–9, `not yet reviewed`), with
+  all six required columns. Current.
+- This log: one entry for this model/session covering task, files changed,
+  decisions, verification, and known limitations. Current (commit list
+  corrected to name commit 4's actual subject).
+- Honest note: the disclosure files themselves were created in the final
+  Phase 9 commit (`09905fc`) rather than being updated at every earlier
+  phase boundary, because they did not exist until then; their contents
+  cover Phases 1–9 retroactively. From this point on, each phase must
+  update both files (row/entry as applicable) before its commit is made,
+  and the phase report must explicitly confirm they are current.
+- Commits verified: `62f1af5` (Phases 1–8 headless), `ca97176` (GUI —
+  Phases 1/4/9), `4848be2` (PNG/speed-ramp/nested polish), `09905fc`
+  (Phase 9 docs/packaging).
