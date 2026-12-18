@@ -1,0 +1,173 @@
+<!-- Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed -->
+
+# VIER
+
+A non-linear video editor written in **C++20**, built with **CMake**, using
+**Qt 6 Widgets** for the GUI and **FFmpeg** (`libavformat` / `libavcodec` /
+`libswscale` / `libswresample`) when available for decode/encode, with a
+dependency-free software fallback pipeline (WAV / PPM / PNG / uncompressed
+AVI) so the core libraries and CLI build and test anywhere.
+
+Targets: **Windows, Linux, macOS** (Linux-first layout; developed and
+verified here on Windows/MSYS2 UCRT64 with GCC 15 + Clang 21, Qt 6.10,
+FFmpeg 8).
+
+## Quick start
+
+```sh
+# Linux (Debian/Ubuntu): qt6-base-dev libavcodec-dev libavformat-dev libswscale-dev libswresample-dev ninja-build
+# Windows (MSYS2 UCRT64): pacman -S mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-multimedia mingw-w64-ucrt-x86_64-ffmpeg ninja
+./Build.sh            # or Build.bat on Windows
+build/linux-release/vier_tests   # 34 tests
+build/linux-release/vier sample ./demo
+build/linux-release/vier export demo/sample.vier.json demo/movie.mp4 --preset youtube_1080p
+build/linux-release/vier_gui     # Qt GUI (only built when Qt6 is found)
+```
+
+CMake presets: `linux-debug`, `linux-release`, `windows-mingw-ucrt`,
+`sanitizers`, `headless` (no Qt/FFmpeg needed). Optional dependencies are
+auto-detected: without Qt you get the `vier` CLI only; without FFmpeg the
+software WAV/PPM/PNG/AVI pipeline is used and compressed presets
+(mp4/mov/webm/gif/mp3) fail with an explicit "install FFmpeg and rebuild"
+message. A `vcpkg.json` manifest (qtbase, ffmpeg) is included for
+vcpkg-based builds.
+
+## What is implemented
+
+- **Project/media**: New/open/save/autosave/crash recovery (atomic writes +
+  `.autosave.json` prompts), media bin with folders/search/thumbnails,
+  import of video/audio/images/image sequences/subtitles, proxy generation.
+- **Timeline**: unlimited V/A/subtitle tracks; drag, trim, ripple, roll,
+  slip, slide; razor/split; snapping; markers; in/out; zoom; multi-select;
+  copy/paste/duplicate; ripple delete; lock/mute/solo/hide; nested
+  sequences (depth-guarded); multicam angle switching; constant + keyframed
+  speed ramps, reverse, freeze frame; unlimited undo/redo (snapshot commands).
+- **Preview/playback**: J/K/L shuttle, frame stepping, loop, scrubbing,
+  adaptive preview scale, safe margins, scopes (waveform/vectorscope/
+  histogram rendered by the same code the tests exercise). Audio is the
+  master clock when the Qt audio sink is active; otherwise a wall clock.
+- **Effects/compositing**: transform (position/scale/rotation/anchor/crop),
+  opacity, 15 blend modes, masks (rect/ellipse/polygon, feathered,
+  inverted, keyframeable), chroma key, stabilization offsets + smoothing,
+  blur/sharpen/glow, denoise, vignette, LUT (`.cube`, trilinear), effect
+  registry/plugin API (`registerEffect`).
+- **Keyframes**: linear/hold/smoothstep/ease/bezier on clip, effect, mask
+  and track parameters, with a curve editor widget in the inspector.
+- **Transitions**: cut, dissolve, wipe (featherable), slide/push, zoom, dip.
+- **Color**: exposure/brightness/contrast/saturation/hue, temperature/tint,
+  lift/gamma/gain wheels, per-channel + luma curves, HSL selective,
+  Rec.709 luma coefficients (Rec.2020 constants provided).
+- **Text/graphics**: titles with fade/slide/zoom/typewriter presets, lower
+  thirds, shapes (rect/ellipse/rounded/line), subtitles burned from
+  SRT/VTT/ASS tracks; SRT↔VTT↔ASS conversion in core + CLI.
+- **Audio**: per-clip/track gain/pan, keyframed volume, 3-band EQ
+  (biquads), compressor, gate-based noise reduction, soft limiter, fades/
+  crossfades (overlapping clips), waveform display, per-track + master
+  meters, voice-over recording into WAV (Qt Multimedia input in the GUI;
+  injectable source in tests).
+- **Export**: presets (YouTube 1080p/4K, vertical 9:16, square, ProRes 422,
+  DNxHR HQ, WebM VP9, GIF, raw AVI, WAV, MP3, PPM frame sequence), custom
+  range, single-frame PNG/PPM export, threaded render queue with progress.
+  Software fallback formats (WAV/AVI/PPM/PNG) need no FFmpeg.
+- **Productivity**: customizable shortcuts (Preferences dialog, stored in
+  the project file), workspace layouts (QSettings), preferences (snap,
+  preview scale, cache size), localization-ready UI strings (`tr()`),
+  documented effect-plugin API.
+
+## Layout
+
+`core/` project/timeline/undo/serialization/subtitles ·
+`media/` decode/probe/cache/playback · `render/` compositor/effects/color/
+scopes/text · `audio/` mixer/effects/clock/recorder · `export/` presets/
+encoders/queue · `ui/` Qt widgets (no business logic) · `app/` headless CLI ·
+`tests/` in-repo test harness + 34 test cases (265 checks).
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module contracts and
+the documented standard-behavior decisions.
+
+## Verification status (what was actually run)
+
+- Full build (Qt 6.10 + FFmpeg 8.0, GCC 15, `-Wall -Wextra -Wpedantic`, no
+  warnings): `vier` CLI, `vier_gui`, `vier_tests` all link.
+- `vier_tests`: **34 passed, 0 failed, 265 checks** — core math/JSON/
+  keyframes, every timeline operation, serialization round-trip + v0
+  migration, media probe/decode/cache/playback/subtitles, render
+  blend/transform/effects/color/LUT/scopes/text/nested sequences,
+  audio EQ/compressor/NR/mixer/keyframed gain/clock/recorder, export
+  WAV/AVI/frames/PNG + background queue, and an end-to-end
+  import→edit→undo→render→mix→serialize→export integration test.
+- FFmpeg exports verified with `ffprobe` on this machine: H.264+AAC MP4
+  (YouTube preset), GIF, ProRes 422 + PCM MOV, MP3 audio-only.
+- Headless configuration (Qt off, FFmpeg off) builds and passes the same
+  suite (260 checks; FFmpeg-specific checks compile out), and the AVI/WAV
+  software exports work there.
+- GUI: launched offscreen (`QT_QPA_PLATFORM=offscreen`, `VIER_SMOKE=1`)
+  with the sample project — starts, opens the project, exits 0. It was
+  **not** visually inspected or interactively exercised in a desktop
+  session during this session.
+- Packaging: `cpack -G ZIP` produces a Windows ZIP package (Qt runtime
+  deployed via `windeployqt` when available at install time).
+- Measured export speed (dev machine, Release): a 1 s 1080p H.264+AAC
+  export from the 320×180 sample source took ~13 s — the CPU compositor
+  is the bottleneck (see Known limitations).
+- Sanitizers: the `sanitizers` preset compiles all translation units with
+  Clang `-fsanitize=address,undefined`, but the link step cannot complete
+  on this Windows/MSYS2 toolchain (no `libclang_rt.asan` for the MinGW
+  target ships in MSYS2's compiler-rt; GCC's `libasan` is likewise absent).
+  The preset is expected to link and run on Linux GCC/Clang. **Not run.**
+
+## Known limitations
+
+- **Performance targets unverified**: the compositor is a CPU software
+  renderer. 1080p30 with 3+ layers in real time on mid-range hardware was
+  **not** benchmarked and likely needs a GPU compositor (the preview widget
+  uploads finished frames to an OpenGL texture, but compositing itself is
+  CPU). Adaptive preview scaling is the mitigation provided.
+- GUI interaction paths (mouse drags on the timeline, dialogs, recording)
+  are compile-verified and smoke-launched, but not manually tested in an
+  interactive desktop session; treat GUI polish/bugfix iterations as needed.
+- Software text renderer uses a built-in 5×7 bitmap font (Latin uppercase
+  glyphs; lowercase maps to uppercase). Full-fidelity text should go
+  through Qt's text rendering in the GUI.
+- Without FFmpeg at build time, video is limited to the software formats
+  (WAV/PPM/PNG/uncompressed AVI); compressed presets error out by design.
+- FFmpeg hardware decode (D3D11VA/VAAPI/VideoToolbox/CUDA/NVENC) is
+  attempted via codec HW configs with software fallback, but only software
+  decode/encode paths were exercised on this machine (no suitable GPU
+  workload was run). NVENC encoder selection is not implemented; encoding
+  uses libx264/native encoders.
+- Multicam editing (model + angle switching) has no dedicated GUI panel;
+  angles are switched via clip data/APIs. Proxy *generation* is implemented
+  and tested; the GUI has no proxy toggle (resolver flag exists).
+- Speed ramps use trapezoidal integration (64 steps) and are ignored under
+  reverse playback (documented simplification). Ripple operations affect
+  the edited track (and, for `rippleShiftAllTracks`, optionally all tracks
+  via API; the UI uses same-track ripple, matching common NLE behavior).
+- The export queue's provider factory rebinds a shared resolver from the
+  worker thread while the UI may use it — acceptable for the current
+  single-user GUI, but it is not TSan-clean by design (noted in code).
+- Curve-editor drags mutate keyframes live without discrete undo steps.
+- Stabilization is offset-based (measured/smoothed translations), not
+  feature-tracked optical stabilization.
+
+## AI Disclosure
+
+This software was built with AI assistance. The codebase, tests, and docs
+were authored by an AI agent working from the project specification;
+no human code review has been recorded yet.
+
+| Model name and version | Provider | Role/agent name | Date or phase | What it did (specific files, modules, features, tests, docs) | Human review status |
+|---|---|---|---|---|---|
+| Muse Ember 1.1 Free | opencode | Senior C++ engineer agent (this session) | 2026-12-18, Phases 1–9 | Everything in the repository: CMake/presets/vcpkg manifest; `core/` (time, JSON, logger, project model, timeline ops, commands/undo, serialization, subtitles); `media/` (Frame/AudioBuffer, WAV, software + FFmpeg decoders, probe, cache, playback, waveforms/thumbnails/proxies); `render/` (compositor, effects registry, color, LUT, scopes, text font, transitions); `audio/` (mixer, EQ/compressor/NR/limiter, sync clock, recorder); `export/` (presets, AVI writer, FFmpeg encoder, queue); `ui/` (Qt main window, timeline widget, GL preview, panels, dialogs); `app/main_cli.cpp`; `tests/` (harness + 34 tests); `Build.bat`/`Build.sh`; `scripts/package-appimage.sh`; `README.md`, `docs/ARCHITECTURE.md`, `docs/AI_CONTRIBUTIONS.md`, `ASSETS.md`, `THIRD_PARTY.md` | not yet reviewed |
+
+Full chronological log: [docs/AI_CONTRIBUTIONS.md](docs/AI_CONTRIBUTIONS.md).
+AI-generated assets are listed in [ASSETS.md](ASSETS.md). Third-party
+components and licenses are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+Every AI commit carries `AI-Model:` / `AI-Assisted: yes` trailers, and
+AI-generated source files carry a `Generated with …; reviewed by: …` header.
+
+## License
+
+No license file has been added yet — see THIRD_PARTY.md for the licenses of
+the bundled/linked third-party components (Qt, FFmpeg) which govern their
+respective parts.

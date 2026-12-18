@@ -1,0 +1,87 @@
+<!-- Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed -->
+
+# AI Contributions Log
+
+Chronological log of AI sessions touching this repository. The README's
+"AI Disclosure" table is the summary; this file is the detail. Entries are
+append-only: later models add their own entries and never edit prior ones.
+
+## 2026-12-18 — Muse Ember 1.1 Free (provider: opencode), role: senior C++ engineer agent
+
+**Task:** Build the complete VIER non-linear video editor from the project
+specification (C++20, CMake, Qt 6, FFmpeg), working autonomously in phases.
+
+**Environment decisions:**
+- Workspace `D:\VIER` initially held only empty placeholder files
+  (`CMakeLists.txt`, `main.cpp`, `Build.bat`, `Build.sh`, `.gitignore`).
+- Neither Qt nor FFmpeg was installed; Git/CMake/Ninja/MinGW GCC were.
+  Installed Qt 6.10 + FFmpeg 8.0.1 + Qt6 Multimedia into MSYS2 UCRT64 via
+  pacman (background install while core code was written).
+- Primary toolchain for verification: MSYS2 UCRT64 GCC 15.2 (full build),
+  plus Clang 21 for a sanitizer compile check.
+
+**Files changed (all of them; everything below was created this session):**
+- Build: `CMakeLists.txt` (modular targets, temp-warning-free
+  `-Wall -Wextra -Wpedantic`, optional Qt/FFmpeg auto-detection, sanitizer
+  option, install + CPack), `CMakePresets.json`, `vcpkg.json`,
+  `Build.bat`, `Build.sh`, `.gitignore`, `scripts/package-appimage.sh`.
+- `core/`: time/JSON/logger headers+impls, keyframes with bezier easing,
+  project model, timeline operations, undo commands, JSON serialization,
+  subtitles.
+- `media/`: Frame/AudioBuffer, WAV + PPM + PNG codecs, software decoder,
+  FFmpeg decoder (HW-config attempt + software fallback), probe, frame
+  cache, playback transport, thread pool, auto decoder, resolver.
+- `render/`: compositor (transform/blend/mask/transitions/nested),
+  effects registry + builtins, color pipeline, LUT, scopes, bitmap-font
+  text/shapes.
+- `audio/`: mixer, EQ/compressor/gate-NR/limiter, sync clock, recorder.
+- `export/`: presets, AVI writer, FFmpeg encoder, export service + queue.
+- `ui/`: Qt main window, timeline widget, OpenGL preview, media bin,
+  inspector + curve editor, color panel, mixer panel, scopes, export/
+  preferences/about dialogs, GUI entry point.
+- `app/main_cli.cpp`: headless CLI (`new/probe/import/info/add-clip/
+  render-frame/export/presets/subtitles/waveform/sample/version`).
+- `tests/`: original in-repo harness (`harness.hpp`) + suites for core,
+  timeline, serialization, media, render, audio, export, integration.
+- Docs: `README.md`, this file, `docs/ARCHITECTURE.md`, `ASSETS.md`,
+  `THIRD_PARTY.md`.
+
+**Commits (all with `AI-Model: Muse Ember 1.1 Free` /
+`AI-Assisted: yes` trailers):**
+1. `feat: core/media/render/audio/export libraries, CLI, and test suite (phases 1-8 headless)`
+2. `feat: Qt6 GUI - main window, timeline, GL preview, panels, dialogs (phases 1,4,9)`
+3. `feat: PNG frame export, keyframed speed ramps, nested/stabilization tests`
+4. Final polish/docs commit (this entry's session continues below).
+
+**Key decisions made (also in docs/ARCHITECTURE.md):**
+- CPU software compositor as the always-available renderer; Qt preview
+  uploads composited frames to a GL texture. GPU compositing deferred.
+- Software fallback formats (WAV/PPM/PNG/uncompressed AVI) implemented
+  first-class so the project builds/tests with no Qt/FFmpeg.
+- Undo via per-sequence snapshot commands (simple, correct for all ops).
+- Audio is master clock when the Qt sink runs; otherwise wall clock.
+- Subtitle/timecode formats follow SRT/VTT/ASS standards; ASS export uses
+  a regenerated default style.
+- AUTOMOC requires headers in target sources (learned at link time);
+  FFmpeg encoder packets must set `stream_index` explicitly and AAC
+  requires fixed-size frames (both found via real encode failures and fixed).
+
+**Verification performed:**
+- Full Qt+FFmpeg build: clean, no warnings.
+- Tests: 34 cases / 265 checks pass (full), 260 checks pass (headless
+  no-Qt/no-FFmpeg build).
+- Real FFmpeg encodes probed with ffprobe: H.264+AAC MP4, GIF,
+  ProRes 422 + PCM MOV, MP3.
+- GUI offscreen smoke launch (`QT_QPA_PLATFORM=offscreen`, `VIER_SMOKE=1`)
+  with the sample project: exit 0.
+- Sanitizers: CMake preset added; all TUs compile with Clang
+  `-fsanitize=address,undefined`, but linking fails on this Windows/MSYS2
+  toolchain (no ASan runtime for the MinGW target in MSYS2's compiler-rt;
+  GCC `libasan` also absent). Sanitizer *run* not completed here.
+
+**Known limitations introduced/accepted:** see README "Known limitations"
+(CPU compositor performance unverified, GUI not interactively tested,
+bitmap-font text, no NVENC selection, multicam/proxy GUI gaps, export
+queue resolver TSan wart, curve-drag undo granularity).
+
+**Human review status:** not yet reviewed (no human reviewer recorded).
