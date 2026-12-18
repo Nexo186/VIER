@@ -130,3 +130,22 @@ choice; branch `master` pushed as `main`.
 `git ls-remote` / `gh repo view` after pushing.
 
 **Human review status:** not yet reviewed.
+
+## 2026-12-18 — SubQ Savant 1.4 Free (provider: opencode), role: senior C++ engineer agent
+
+**Task:** Continue VIER with Phases 10–12 (GPU compositing/performance,
+GUI completeness/QA, hardening/packaging) on Windows, following the
+platform rules (Windows-only local development; Linux-only checks in CI).
+
+**Files changed:** (filled in with the phase commits below) `CMakeLists.txt`,
+`CMakePresets.json`, `media/` prefetch ring + proxy policy, `render/` GPU
+compositor shaders + FreeType/HarfBuzz text, `ui/` multicam panel + proxy
+toggle + GUI tests, `bench/` benchmark executable, `tests/` stress/fuzz/
+recovery cases, `.github/workflows/ci.yml`, packaging/icon assets,
+`README.md`, `docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md`,
+`docs/GUI_TEST_PLAN.md`, `THIRD_PARTY.md`, `ASSETS.md`, this log.
+
+**Commits:** see the phase commits below (every commit carries
+`AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).
+
+**Human review status:** not yet reviewed.
