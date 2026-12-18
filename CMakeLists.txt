@@ -1,0 +1,200 @@
+# Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+cmake_minimum_required(VERSION 3.24)
+project(VIER VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+option(VIER_BUILD_TESTS "Build unit/integration tests" ON)
+option(VIER_BUILD_UI "Build Qt6 GUI (if Qt6 found)" ON)
+option(VIER_USE_FFMPEG "Use FFmpeg if found" ON)
+option(VIER_SANITIZE "Enable ASan/UBSan" OFF)
+
+if(VIER_SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# Warnings as errors on our own targets (toggled per-target below).
+function(vier_target_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+find_package(Threads REQUIRED)
+
+# ---------------------------------------------------------------- core
+add_library(vier_core
+    core/src/time.cpp
+    core/src/json.cpp
+    core/src/logger.cpp
+    core/src/project.cpp
+    core/src/timeline.cpp
+    core/src/subtitles.cpp
+    core/src/serialization.cpp
+)
+add_library(vier::core ALIAS vier_core)
+target_include_directories(vier_core PUBLIC core/include)
+target_link_libraries(vier_core PUBLIC Threads::Threads)
+vier_target_warnings(vier_core)
+
+# ---------------------------------------------------------------- media
+add_library(vier_media
+    media/src/media.cpp
+    media/src/wav.cpp
+    media/src/frame_cache.cpp
+    media/src/playback.cpp
+    media/src/auto_decoder.cpp
+)
+add_library(vier::media ALIAS vier_media)
+target_include_directories(vier_media PUBLIC media/include)
+target_link_libraries(vier_media PUBLIC vier_core)
+vier_target_warnings(vier_media)
+
+# ---------------------------------------------------------------- render
+add_library(vier_render
+    render/src/compositor.cpp
+    render/src/effects.cpp
+    render/src/color.cpp
+    render/src/scopes.cpp
+    render/src/text.cpp
+    render/src/lut.cpp
+)
+add_library(vier::render ALIAS vier_render)
+target_include_directories(vier_render PUBLIC render/include)
+target_link_libraries(vier_render PUBLIC vier_core vier_media)
+vier_target_warnings(vier_render)
+
+# ---------------------------------------------------------------- audio
+add_library(vier_audio
+    audio/src/mixer.cpp
+    audio/src/effects.cpp
+    audio/src/clock.cpp
+    audio/src/recorder.cpp
+)
+add_library(vier::audio ALIAS vier_audio)
+target_include_directories(vier_audio PUBLIC audio/include)
+target_link_libraries(vier_audio PUBLIC vier_core vier_media)
+vier_target_warnings(vier_audio)
+
+# ---------------------------------------------------------------- export
+add_library(vier_export
+    export/src/exporter.cpp
+    export/src/avi_writer.cpp
+    export/src/presets.cpp
+)
+add_library(vier::export ALIAS vier_export)
+target_include_directories(vier_export PUBLIC export/include)
+target_link_libraries(vier_export PUBLIC vier_core vier_media vier_render vier_audio)
+vier_target_warnings(vier_export)
+
+# ---------------------------------------------------------------- FFmpeg (optional, auto-detected)
+set(VIER_HAS_FFMPEG OFF)
+if(VIER_USE_FFMPEG)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(AVFORMAT libavformat)
+        pkg_check_modules(AVCODEC libavcodec)
+        pkg_check_modules(AVUTIL libavutil)
+        pkg_check_modules(SWSCALE libswscale)
+        pkg_check_modules(SWRESAMPLE libswresample)
+    endif()
+    if(NOT AVFORMAT_FOUND)
+        # Fallback: plain library/header search (vcpkg provides pkgconfig too).
+        find_path(AVFORMAT_INCLUDE_DIR libavformat/avformat.h)
+        find_library(AVFORMAT_LIBRARY avformat)
+        find_library(AVCODEC_LIBRARY avcodec)
+        find_library(AVUTIL_LIBRARY avutil)
+        find_library(SWSCALE_LIBRARY swscale)
+        find_library(SWRESAMPLE_LIBRARY swresample)
+        if(AVFORMAT_INCLUDE_DIR AND AVFORMAT_LIBRARY AND AVCODEC_LIBRARY AND AVUTIL_LIBRARY AND SWSCALE_LIBRARY)
+            set(AVFORMAT_FOUND TRUE)
+            set(AVFORMAT_INCLUDE_DIRS ${AVFORMAT_INCLUDE_DIR})
+            set(AVFORMAT_LIBRARIES ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY} ${SWSCALE_LIBRARY})
+            if(SWRESAMPLE_LIBRARY)
+                list(APPEND AVFORMAT_LIBRARIES ${SWRESAMPLE_LIBRARY})
+            endif()
+        endif()
+    endif()
+    if(AVFORMAT_FOUND AND AVCODEC_FOUND AND AVUTIL_FOUND AND SWSCALE_FOUND)
+        set(VIER_HAS_FFMPEG ON)
+        message(STATUS "VIER: FFmpeg found -> hardware/software decode+encode enabled")
+        target_sources(vier_media PRIVATE media/src/ffmpeg_decoder.cpp)
+        target_sources(vier_export PRIVATE export/src/ffmpeg_encoder.cpp)
+        target_compile_definitions(vier_media PUBLIC VIER_HAS_FFMPEG=1)
+        target_compile_definitions(vier_export PUBLIC VIER_HAS_FFMPEG=1)
+        if(AVFORMAT_INCLUDE_DIRS)
+            target_include_directories(vier_media PRIVATE ${AVFORMAT_INCLUDE_DIRS} ${AVCODEC_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS} ${SWRESAMPLE_INCLUDE_DIRS})
+            target_include_directories(vier_export PRIVATE ${AVFORMAT_INCLUDE_DIRS} ${AVCODEC_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS} ${SWRESAMPLE_INCLUDE_DIRS})
+        endif()
+        target_link_libraries(vier_media PRIVATE avformat avcodec avutil swscale swresample)
+        target_link_libraries(vier_export PRIVATE avformat avcodec avutil swscale swresample)
+    else()
+        message(STATUS "VIER: FFmpeg not found -> software WAV/PPM/AVI fallback pipeline")
+    endif()
+endif()
+
+# ---------------------------------------------------------------- Qt UI (optional, auto-detected)
+set(VIER_HAS_QT OFF)
+if(VIER_BUILD_UI)
+    find_package(Qt6 COMPONENTS Widgets OpenGLWidgets Multimedia QUIET)
+    if(Qt6_FOUND)
+        set(VIER_HAS_QT ON)
+        message(STATUS "VIER: Qt6 found -> GUI enabled")
+        set(CMAKE_AUTOMOC ON)
+        add_library(vier_ui
+            ui/src/main_window.cpp
+            ui/src/timeline_widget.cpp
+            ui/src/preview_widget.cpp
+            ui/src/panels.cpp
+            ui/src/dialogs.cpp
+        )
+        add_library(vier::ui ALIAS vier_ui)
+        target_include_directories(vier_ui PUBLIC ui/include)
+        target_link_libraries(vier_ui PUBLIC vier_core vier_media vier_render vier_audio vier_export
+            Qt6::Widgets Qt6::OpenGLWidgets Qt6::Multimedia)
+        vier_target_warnings(vier_ui)
+        add_executable(vier_gui ui/src/main_gui.cpp)
+        target_link_libraries(vier_gui PRIVATE vier_ui vier_core)
+        vier_target_warnings(vier_gui)
+    else()
+        message(STATUS "VIER: Qt6 not found -> headless CLI only (vier)")
+    endif()
+endif()
+
+# ---------------------------------------------------------------- CLI app
+add_executable(vier app/main_cli.cpp)
+target_link_libraries(vier PRIVATE vier_core vier_media vier_render vier_audio vier_export)
+vier_target_warnings(vier)
+
+# ---------------------------------------------------------------- tests
+if(VIER_BUILD_TESTS)
+    enable_testing()
+    add_executable(vier_tests
+        tests/test_main.cpp
+        tests/test_core.cpp
+        tests/test_timeline.cpp
+        tests/test_serialization.cpp
+        tests/test_media.cpp
+        tests/test_render.cpp
+        tests/test_audio.cpp
+        tests/test_export.cpp
+        tests/test_integration.cpp
+    )
+    target_link_libraries(vier_tests PRIVATE vier_core vier_media vier_render vier_audio vier_export)
+    target_include_directories(vier_tests PRIVATE tests)
+    vier_target_warnings(vier_tests)
+    add_test(NAME vier_all COMMAND vier_tests)
+    set_tests_properties(vier_all PROPERTIES TIMEOUT 120)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS vier RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(VIER_HAS_QT)
+    install(TARGETS vier_gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()

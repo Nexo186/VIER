@@ -1,0 +1,90 @@
+// Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+#pragma once
+#include "vier/core/project.hpp"
+#include "vier/media/audio_buffer.hpp"
+#include "vier/media/frame.hpp"
+#include "vier/media/frame_cache.hpp"
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vier {
+
+struct Peak { float min = 0.0f; float max = 0.0f; };
+
+// Decoder interface. Implementations: SoftwareDecoder (WAV / PPM / image
+// sequences / subtitles — always available) and FFmpegDecoder (all common
+// containers/codecs, hardware-accelerated where FFmpeg offers it).
+class IDecoder {
+public:
+    virtual ~IDecoder() = default;
+    virtual bool supports(const MediaAsset& asset) const = 0;
+    virtual std::optional<Frame> decodeFrame(const MediaAsset& asset, Us sourceUs, int widthHint = 0, int heightHint = 0) = 0;
+    // Decodes [startUs,endUs) of source audio, resampled to (rate,ch) if > 0.
+    virtual std::optional<AudioBuffer> decodeAudio(const MediaAsset& asset, Us startUs, Us endUs,
+                                                   int sampleRate = 0, int channels = 0) = 0;
+    virtual std::optional<AudioBuffer> decodeAudioFull(const MediaAsset& asset) {
+        return decodeAudio(asset, 0, asset.durationUs > 0 ? asset.durationUs : secondsToUs(3600));
+    }
+};
+
+class SoftwareDecoder : public IDecoder {
+public:
+    bool supports(const MediaAsset& asset) const override;
+    std::optional<Frame> decodeFrame(const MediaAsset& asset, Us sourceUs, int widthHint, int heightHint) override;
+    std::optional<AudioBuffer> decodeAudio(const MediaAsset& asset, Us startUs, Us endUs, int sampleRate, int channels) override;
+};
+
+#ifdef VIER_HAS_FFMPEG
+class FFmpegDecoder : public IDecoder {
+public:
+    bool supports(const MediaAsset& asset) const override;
+    std::optional<Frame> decodeFrame(const MediaAsset& asset, Us sourceUs, int widthHint, int heightHint) override;
+    std::optional<AudioBuffer> decodeAudio(const MediaAsset& asset, Us startUs, Us endUs, int sampleRate, int channels) override;
+};
+#endif
+
+// Probes a file or folder (image sequence) into a MediaAsset (id left to caller).
+MediaAsset probeAsset(const std::string& path);
+// Lists numbered image files in a folder (frame_0001.ppm/png/... names we can decode).
+std::vector<std::string> listImageSequenceFiles(const std::string& folderPath);
+bool isImageSequenceFolder(const std::string& folderPath);
+
+// Waveform peaks for display/meters: one Peak per bucket across the asset.
+std::vector<Peak> computePeaks(const AudioBuffer& buffer, int buckets);
+std::vector<Peak> waveformForAsset(const MediaAsset& asset, IDecoder& decoder, int buckets);
+std::optional<Frame> generateThumbnail(const MediaAsset& asset, IDecoder& decoder, int width = 320, int height = 180);
+
+// Proxy generation: downscaled still/video frames or resampled audio next to
+// the original ("<name>.proxy..."). Returns the proxy path written.
+std::optional<std::string> generateProxy(const MediaAsset& asset, IDecoder& decoder, double scale = 0.25);
+
+// Resolver used by compositor/mixer/exporter: asset+source-time -> Frame/Audio,
+// honoring proxy preference and going through the frame cache.
+class AssetResolver {
+public:
+    AssetResolver(const Project& project, IDecoder& decoder, FrameCache* cache = nullptr, bool useProxy = false)
+        : project_(project), decoder_(decoder), cache_(cache), useProxy_(useProxy) {}
+    std::optional<Frame> frameAt(const MediaAsset& asset, Us sourceUs, int widthHint = 0, int heightHint = 0);
+    std::optional<Frame> frameAt(const std::string& assetId, Us sourceUs, int widthHint = 0, int heightHint = 0);
+    std::optional<AudioBuffer> audioRange(const MediaAsset& asset, Us startUs, Us endUs, int sampleRate, int channels);
+    std::optional<AudioBuffer> audioRange(const std::string& assetId, Us startUs, Us endUs, int sampleRate, int channels);
+    const Project& project() const { return project_; }
+    void setUseProxy(bool v) { useProxy_ = v; }
+private:
+    const Project& project_;
+    IDecoder& decoder_;
+    FrameCache* cache_;
+    bool useProxy_;
+};
+
+using FrameProvider = std::function<std::optional<Frame>(const MediaAsset&, Us, int, int)>;
+using AudioProvider = std::function<std::optional<AudioBuffer>(const MediaAsset&, Us, Us, int, int)>;
+
+FrameProvider makeFrameProvider(AssetResolver& resolver);
+AudioProvider makeAudioProvider(AssetResolver& resolver);
+
+} // namespace vier

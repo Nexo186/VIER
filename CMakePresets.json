@@ -1,0 +1,68 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24 },
+  "configurePresets": [
+    {
+      "name": "linux-debug",
+      "displayName": "Linux Debug (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VIER_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux Release (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VIER_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "windows-mingw-ucrt",
+      "displayName": "Windows MSYS2 UCRT64 (Qt6/FFmpeg from pacman)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-ucrt",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
+        "PKG_CONFIG_PATH": "C:/msys64/ucrt64/lib/pkgconfig",
+        "VIER_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "sanitizers",
+      "displayName": "ASan+UBSan (GCC/Clang)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/sanitizers",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VIER_BUILD_TESTS": "ON",
+        "VIER_SANITIZE": "ON",
+        "VIER_BUILD_UI": "OFF"
+      }
+    },
+    {
+      "name": "headless",
+      "displayName": "Headless (no Qt/FFmpeg required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VIER_BUILD_TESTS": "ON",
+        "VIER_BUILD_UI": "OFF",
+        "VIER_USE_FFMPEG": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "windows-mingw-ucrt", "configurePreset": "windows-mingw-ucrt" },
+    { "name": "sanitizers", "configurePreset": "sanitizers" },
+    { "name": "headless", "configurePreset": "headless" }
+  ],
+  "testPresets": [
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "windows-mingw-ucrt", "configurePreset": "windows-mingw-ucrt" },
+    { "name": "headless", "configurePreset": "headless" }
+  ]
+}

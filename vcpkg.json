@@ -1,0 +1,9 @@
+{
+  "name": "vier",
+  "version": "0.1.0",
+  "description": "VIER non-linear video editor",
+  "dependencies": [
+    "qtbase",
+    "ffmpeg"
+  ]
+}
