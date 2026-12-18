@@ -147,7 +147,13 @@ if(VIER_BUILD_UI)
         set(VIER_HAS_QT ON)
         message(STATUS "VIER: Qt6 found -> GUI enabled")
         set(CMAKE_AUTOMOC ON)
+        find_package(OpenGL QUIET)
         add_library(vier_ui
+            ui/include/vier/ui/main_window.hpp
+            ui/include/vier/ui/timeline_widget.hpp
+            ui/include/vier/ui/preview_widget.hpp
+            ui/include/vier/ui/panels.hpp
+            ui/include/vier/ui/dialogs.hpp
             ui/src/main_window.cpp
             ui/src/timeline_widget.cpp
             ui/src/preview_widget.cpp
@@ -158,6 +164,9 @@ if(VIER_BUILD_UI)
         target_include_directories(vier_ui PUBLIC ui/include)
         target_link_libraries(vier_ui PUBLIC vier_core vier_media vier_render vier_audio vier_export
             Qt6::Widgets Qt6::OpenGLWidgets Qt6::Multimedia)
+        if(OpenGL_FOUND)
+            target_link_libraries(vier_ui PRIVATE OpenGL::GL)
+        endif()
         vier_target_warnings(vier_ui)
         add_executable(vier_gui ui/src/main_gui.cpp)
         target_link_libraries(vier_gui PRIVATE vier_ui vier_core)
