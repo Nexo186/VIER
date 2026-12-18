@@ -410,6 +410,44 @@ TEST_CASE(render_gpu_golden_transitions) {
     }
 }
 
+TEST_CASE(render_shaped_text_arabic_rtl) {
+    std::printf("  [text] backend=%s font=%s\n", textBackendName().c_str(), textFontPath().c_str());
+    if (!shapedTextAvailable()) {
+        std::printf("  [skip] shaped text unavailable (bitmap fallback)\n");
+        return;
+    }
+    auto latin = shapeText("Hello", 32);
+    CHECK_EQ(latin.size(), 5u);
+    auto arabic = shapeText("لا", 32); // lam + alef: mandatory ligature in Arabic
+    CHECK(!arabic.empty());
+    CHECK(arabic.size() <= 2u);
+    auto word = shapeText("مرحبا", 32);
+    CHECK(!word.empty());
+    double advance = 0;
+    for (const auto& g : word) advance += g.xAdvance;
+    CHECK(advance > 0.0);
+    CHECK(shapedTextWidthPx("مرحبا", 32) > 0);
+    CHECK(shapedTextHeightPx(32) > 0);
+
+    Frame canvas = Frame::solid(240, 100, 0, 0, 0, 255);
+    drawShapedText(canvas, "Hello", 10, 5, 30, {255, 255, 255, 255});
+    int latinLit = 0;
+    for (int y = 0; y < canvas.height; ++y)
+        for (int x = 0; x < canvas.width; ++x)
+            if (canvas.pixel(x, y)[0] > 16) ++latinLit;
+    CHECK(latinLit > 30);
+
+    Frame rtl = Frame::solid(240, 100, 0, 0, 0, 255);
+    drawShapedText(rtl, "مرحبا", 120, 40, 32, {255, 255, 255, 255}, true);
+    int minX = rtl.width, maxX = -1, rtlLit = 0;
+    for (int y = 0; y < rtl.height; ++y)
+        for (int x = 0; x < rtl.width; ++x)
+            if (rtl.pixel(x, y)[0] > 16) { minX = std::min(minX, x); maxX = std::max(maxX, x); ++rtlLit; }
+    CHECK(rtlLit > 30);
+    CHECK(maxX > minX);
+    if (maxX > minX) CHECK(std::abs((minX + maxX) / 2 - 120) <= 12); // centered RTL run
+}
+
 TEST_CASE(render_gpu_project_render_matches_cpu) {
     GpuCompositor gpu;
     std::string err;

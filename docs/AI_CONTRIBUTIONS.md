@@ -170,13 +170,34 @@ recovery cases, `.github/workflows/ci.yml`, packaging/icon assets,
   the CPU reference (max channel diff ≤ 4, mean ≤ 1.0); `tests/test_media.cpp`:
   prefetch-ring and proxy-policy tests.
 
-**Commits:** see the phase commits below (every commit carries
-`AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).
-
 **Verification (Phase 10):** full MSYS2 GCC 15.2 + Qt 6.10 + FFmpeg 8 build;
-41 test cases / 374+ checks pass including GPU golden images on an NVIDIA
+41 test cases / 385 checks pass including GPU golden images on an NVIDIA
 Quadro P1000 (OpenGL 4.5); `vier_bench` measured 31.7 fps GPU vs 2.6 fps
 CPU at 1080p × 3 layers, scrub p95 34.4 ms; GUI offscreen smoke launch
 exits 0.
+
+**Phase 11 (GUI completeness and QA):**
+- `ui/include/vier/ui/panels.hpp`, `ui/src/panels.cpp`: `MulticamWidget`
+  (angle list + switch with undo, bin-asset assignment to an angle) and
+  inspector object names for test automation.
+- `ui/include/vier/ui/main_window.hpp`, `ui/src/main_window.cpp`: multicam
+  dock, proxy toggle in the transport bar + force-proxy action, GPU
+  compositing action, `PreviewWorker` wiring.
+- `ui/include/vier/ui/preview_worker.hpp`, `ui/src/preview_worker.cpp`:
+  off-thread preview rendering (own GL context, project snapshot per job).
+- `render/include/vier/render/text.hpp`, `render/src/text.cpp`,
+  `render/src/text_freetype.cpp`: FreeType rasterization + HarfBuzz shaping
+  (Arabic/RTL), exposed as `shapeText`/`drawShapedText`; the bitmap font is
+  the fallback. `CMakeLists.txt` detects FreeType/HarfBuzz.
+- `tests/test_gui.cpp` (Qt Test widget suite) and `docs/GUI_TEST_PLAN.md`.
+
+**Verification (Phase 11):** 4 Qt widget cases pass offscreen (bin search,
+inspector edits, multicam switch/undo/assign, main-window controls); shaped
+text test passes with `freetype+harfbuzz` using Segoe UI (Arabic lam-alef
+shaping and centered RTL run); GUI smoke launch exits 0. Interactive GUI
+cases are documented as not run in `docs/GUI_TEST_PLAN.md`.
+
+**Commits:** see the phase commits below (every commit carries
+`AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).
 
 **Human review status:** not yet reviewed.

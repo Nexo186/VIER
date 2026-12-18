@@ -204,15 +204,19 @@ InspectorWidget::InspectorWidget(QWidget* parent) : QWidget(parent) {
     layout_->addWidget(title_);
     auto* form = new QFormLayout();
     opacity_ = new QSlider(Qt::Horizontal, this);
+    opacity_->setObjectName("opacitySlider");
     opacity_->setRange(0, 100);
     opacity_->setValue(100);
     gain_ = new QSlider(Qt::Horizontal, this);
+    gain_->setObjectName("gainSlider");
     gain_->setRange(-48, 24);
     speed_ = new QDoubleSpinBox(this);
+    speed_->setObjectName("speedSpin");
     speed_->setRange(0.05, 16.0);
     speed_->setSingleStep(0.05);
     speed_->setValue(1.0);
     blend_ = new QComboBox(this);
+    blend_->setObjectName("blendCombo");
     for (const char* m : {"normal", "multiply", "screen", "overlay", "soft_light", "hard_light", "darken",
                           "lighten", "difference", "addition", "exclusion", "hue", "saturation", "color", "luminosity"})
         blend_->addItem(m);

@@ -102,6 +102,7 @@ add_library(vier_render
     render/src/color.cpp
     render/src/scopes.cpp
     render/src/text.cpp
+    render/src/text_freetype.cpp
     render/src/lut.cpp
     render/src/gpu_compositor.cpp
 )
@@ -121,6 +122,30 @@ if(VIER_HAS_GL)
     endif()
 endif()
 vier_target_warnings(vier_render)
+
+# ---------------------------------------------------------------- shaped text (optional)
+find_package(Freetype QUIET)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(HARFBUZZ QUIET harfbuzz)
+endif()
+if(NOT HARFBUZZ_FOUND)
+    find_path(HARFBUZZ_INCLUDE_DIR hb.h PATH_SUFFIXES harfbuzz)
+    find_library(HARFBUZZ_LIBRARY harfbuzz)
+    if(HARFBUZZ_INCLUDE_DIR AND HARFBUZZ_LIBRARY)
+        set(HARFBUZZ_FOUND TRUE)
+        set(HARFBUZZ_INCLUDE_DIRS ${HARFBUZZ_INCLUDE_DIR})
+        set(HARFBUZZ_LIBRARIES ${HARFBUZZ_LIBRARY})
+    endif()
+endif()
+if(Freetype_FOUND AND HARFBUZZ_FOUND)
+    message(STATUS "VIER: FreeType+HarfBuzz found -> shaped text enabled")
+    target_compile_definitions(vier_render PRIVATE VIER_HAS_FREETYPE=1 VIER_HAS_HARFBUZZ=1)
+    target_include_directories(vier_render PRIVATE ${HARFBUZZ_INCLUDE_DIRS})
+    target_link_libraries(vier_render PRIVATE Freetype::Freetype ${HARFBUZZ_LIBRARIES})
+else()
+    message(STATUS "VIER: FreeType/HarfBuzz not both found -> bitmap text fallback")
+endif()
 
 # ---------------------------------------------------------------- audio
 add_library(vier_audio
@@ -262,6 +287,18 @@ if(VIER_BUILD_TESTS)
     vier_target_warnings(vier_tests)
     add_test(NAME vier_all COMMAND vier_tests)
     set_tests_properties(vier_all PROPERTIES TIMEOUT 120)
+
+    # Qt widget tests (only when Qt Test is available).
+    if(VIER_HAS_QT)
+        find_package(Qt6 COMPONENTS Test QUIET)
+        if(Qt6Test_FOUND)
+            add_executable(vier_gui_tests tests/test_gui.cpp)
+            target_link_libraries(vier_gui_tests PRIVATE vier_ui Qt6::Test Qt6::Widgets)
+            vier_target_warnings(vier_gui_tests)
+            add_test(NAME vier_gui COMMAND vier_gui_tests -o -,txt)
+            set_tests_properties(vier_gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+        endif()
+    endif()
 endif()
 
 include(GNUInstallDirs)

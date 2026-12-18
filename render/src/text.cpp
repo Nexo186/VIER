@@ -96,14 +96,22 @@ const std::array<const char*, 7>& glyphFor(char c) {
 
 int textWidthPx(const std::string& text, int scale) {
     scale = std::max(1, scale);
+    if (shapedTextAvailable()) return shapedTextWidthPx(text, scale * 8);
     if (text.empty()) return 0;
     return static_cast<int>(text.size()) * 6 * scale - scale;
 }
-int textHeightPx(int scale) { return 7 * std::max(1, scale); }
+int textHeightPx(int scale) {
+    if (shapedTextAvailable()) return shapedTextHeightPx(std::max(1, scale) * 8);
+    return 7 * std::max(1, scale);
+}
 
 void drawText(Frame& frame, const std::string& text, int x, int y, int scale,
               std::array<std::uint8_t, 4> color, bool centered) {
     scale = std::max(1, scale);
+    if (shapedTextAvailable()) {
+        drawShapedText(frame, text, x, y, scale * 8, color, centered);
+        return;
+    }
     int startX = centered ? x - textWidthPx(text, scale) / 2 : x;
     int penX = startX;
     int penY = y;

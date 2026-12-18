@@ -18,7 +18,7 @@ FFmpeg 8).
 # Linux (Debian/Ubuntu): qt6-base-dev libavcodec-dev libavformat-dev libswscale-dev libswresample-dev ninja-build
 # Windows (MSYS2 UCRT64): pacman -S mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-multimedia mingw-w64-ucrt-x86_64-ffmpeg ninja
 ./Build.sh            # or Build.bat on Windows
-build/linux-release/vier_tests   # 34 tests
+build/linux-release/vier_tests   # 41 tests (GPU/text cases skip when unavailable)
 build/linux-release/vier sample ./demo
 build/linux-release/vier export demo/sample.vier.json demo/movie.mp4 --preset youtube_1080p
 build/linux-release/vier_bench   # CPU/GPU compositing, scrub and export benchmark
@@ -67,7 +67,11 @@ vcpkg-based builds.
   Rec.709 luma coefficients (Rec.2020 constants provided).
 - **Text/graphics**: titles with fade/slide/zoom/typewriter presets, lower
   thirds, shapes (rect/ellipse/rounded/line), subtitles burned from
-  SRT/VTT/ASS tracks; SRT↔VTT↔ASS conversion in core + CLI.
+  SRT/VTT/ASS tracks; SRT↔VTT↔ASS conversion in core + CLI. Text is rendered
+  with FreeType glyph rasterization and HarfBuzz shaping when those
+  libraries are found (Arabic/RTL and other complex scripts shape
+  correctly; font auto-detected or `VIER_FONT_PATH`), with the built-in
+  bitmap font as fallback.
 - **Audio**: per-clip/track gain/pan, keyframed volume, 3-band EQ
   (biquads), compressor, gate-based noise reduction, soft limiter, fades/
   crossfades (overlapping clips), waveform display, per-track + master
@@ -88,7 +92,7 @@ vcpkg-based builds.
 `media/` decode/probe/cache/playback · `render/` compositor/effects/color/
 scopes/text · `audio/` mixer/effects/clock/recorder · `export/` presets/
 encoders/queue · `ui/` Qt widgets (no business logic) · `app/` headless CLI ·
-`tests/` in-repo test harness + 34 test cases (265 checks).
+`tests/` in-repo test harness + 41 test cases (385 checks in the full build).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module contracts and
 the documented standard-behavior decisions.
@@ -97,7 +101,7 @@ the documented standard-behavior decisions.
 
 - Full build (Qt 6.10 + FFmpeg 8.0, GCC 15, `-Wall -Wextra -Wpedantic`, no
   warnings): `vier` CLI, `vier_gui`, `vier_tests` all link.
-- `vier_tests`: **34 passed, 0 failed, 265 checks** — core math/JSON/
+- `vier_tests`: **41 passed, 0 failed, 385 checks** (full Qt+FFmpeg+GL build) — core math/JSON/
   keyframes, every timeline operation, serialization round-trip + v0
   migration, media probe/decode/cache/playback/subtitles, render
   blend/transform/effects/color/LUT/scopes/text/nested sequences,
@@ -107,12 +111,16 @@ the documented standard-behavior decisions.
 - FFmpeg exports verified with `ffprobe` on this machine: H.264+AAC MP4
   (YouTube preset), GIF, ProRes 422 + PCM MOV, MP3 audio-only.
 - Headless configuration (Qt off, FFmpeg off) builds and passes the same
-  suite (260 checks; FFmpeg-specific checks compile out), and the AVI/WAV
-  software exports work there.
+  suite (369 checks; FFmpeg- and font-specific checks compile out or skip),
+  and the AVI/WAV software exports work there.
 - GUI: launched offscreen (`QT_QPA_PLATFORM=offscreen`, `VIER_SMOKE=1`)
   with the sample project — starts, opens the project, exits 0. It was
   **not** visually inspected or interactively exercised in a desktop
-  session during this session.
+  session during this session. `vier_gui_tests` (Qt Test, offscreen): 4
+  widget cases pass — media-bin search filter, inspector opacity/blend
+  edits, multicam angle switch + undo + angle assignment, and the
+  main-window proxy/GPU/multicam controls. See
+  [docs/GUI_TEST_PLAN.md](docs/GUI_TEST_PLAN.md).
 - Packaging: `cpack -G ZIP` produces a Windows ZIP package (Qt runtime
   deployed via `windeployqt` when available at install time).
 - Measured export speed (dev machine, Release): a 1 s 1080p H.264+AAC
@@ -144,9 +152,10 @@ the documented standard-behavior decisions.
 - GUI interaction paths (mouse drags on the timeline, dialogs, recording)
   are compile-verified and smoke-launched, but not manually tested in an
   interactive desktop session; treat GUI polish/bugfix iterations as needed.
-- Software text renderer uses a built-in 5×7 bitmap font (Latin uppercase
-  glyphs; lowercase maps to uppercase). Full-fidelity text should go
-  through Qt's text rendering in the GUI.
+- Software text renderer: FreeType + HarfBuzz are used when found at build
+  time (shaped Latin/Arabic/RTL text); without them, or without a usable
+  font, it falls back to the built-in 5×7 bitmap font (Latin uppercase
+  glyphs; lowercase maps to uppercase).
 - Without FFmpeg at build time, video is limited to the software formats
   (WAV/PPM/PNG/uncompressed AVI); compressed presets error out by design.
 - FFmpeg hardware decode (D3D11VA/VAAPI/VideoToolbox/CUDA/NVENC) is
@@ -219,8 +228,7 @@ Status key: ✅ done and verified · 🚧 implemented, verification pending ·
   encoder paths alongside libx264; HW decode is attempted with software
   fallback but untested on real GPUs.
 - [ ] ⬜ **GUI gaps** — curve-editor undo steps, feature-tracked
-  stabilization, Qt-native full-fidelity text rendering (replacing the
-  bitmap font).
+  stabilization.
 - [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds, AppImage
   build in CI (script ready in `scripts/package-appimage.sh`), signed
   Windows installer (NSIS config ready), tagged releases.

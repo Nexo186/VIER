@@ -33,7 +33,8 @@ core ◀── media ◀── render
   blend, transitions, nested sequences depth-guarded at 8, subtitle burn-in),
   effect registry/plugin API, color pipeline (grade, curves, HSL, wheels),
   `.cube` LUTs, scopes (histogram/vectorscope/waveform + image rendering),
-  a built-in bitmap-font text/shape renderer, and the OpenGL 4.5
+  a text/shape renderer (FreeType raster + HarfBuzz shaping when available,
+  built-in bitmap font fallback), and the OpenGL 4.5
   `GpuCompositor` (offscreen WGL/EGL context; GLSL ports of transform, mask,
   blend, transitions, grade and a subset of effects; CPU compositor remains
   the reference and fallback).
@@ -100,9 +101,12 @@ remove-then-rename window applies). Autosaves live at
 - Subtitle cues burn in from subtitle tracks in the compositor; SRT/VTT/ASS
   conversion is lossless for cue times/text (ASS styling is regenerated
   with a default style on export).
-- The software text renderer uses a 5×7 bitmap font; lowercase maps to
-  uppercase glyphs. Titles support fade/slide/zoom/typewriter presets and
-  a lower-third bar.
+- Text is rendered with FreeType + HarfBuzz when both are found at build
+  time and a font is available (Latin, Arabic/RTL and other complex scripts
+  shape correctly; font from `VIER_FONT_PATH` or platform defaults).
+  Otherwise the software text renderer uses a 5×7 bitmap font; lowercase
+  maps to uppercase glyphs. Titles support fade/slide/zoom/typewriter
+  presets and a lower-third bar.
 
 ## Plugin interface (effects)
 
@@ -135,6 +139,7 @@ the mixer: `eq`, `compressor`, `noise_reduction`, `limiter`, `gain`.
 | 8 | Export pipeline + render queue | Done (WAV/AVI/PPM/PNG + FFmpeg MP4/GIF/ProRes/MP3 probed) |
 | 9 | Polish: profiling, recovery, shortcuts, preferences, packaging | Recovery/shortcuts/prefs/CPack/AppImage script done; profiling = test-suite timing only; sanitizer run blocked on this toolchain (see README) |
 | 10 | GPU compositing and performance | OpenGL 4.5 compositor + golden tests, async prefetch ring, automatic proxies, `vier_bench` + PERFORMANCE.md (measured; see docs) |
+| 11 | GUI completeness and QA | Multicam panel, proxy toggle, FreeType/HarfBuzz shaped text (Arabic/RTL), Qt Test widget suite, `docs/GUI_TEST_PLAN.md` (interactive cases documented as not run) |
 
 ## Performance notes
 
