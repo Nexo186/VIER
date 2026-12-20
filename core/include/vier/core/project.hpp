@@ -1,4 +1,4 @@
-// Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+﻿// Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
 #pragma once
 #include "vier/core/keyframe.hpp"
 
@@ -140,20 +140,20 @@ struct Clip {
         if (reverse) return secondsToUs(usToSeconds(durationUs) * speed);
         return integratedSourceUs(durationUs);
     }
-    double param(const std::string& name, Us localUs, double fallback) const {
-        auto it = params.find(name);
+    double param(const std::string& paramName, Us localUs, double fallback) const {
+        auto it = params.find(paramName);
         if (it != params.end() && !it->second.empty()) return it->second.eval(localUs);
-        if (name == "opacity") return opacity;
-        if (name == "transform.x") return 0.0;
-        if (name == "transform.y") return 0.0;
-        if (name == "transform.scale") return 1.0;
-        if (name == "transform.rotation") return 0.0;
-        if (name == "transform.anchorX") return 0.5;
-        if (name == "transform.anchorY") return 0.5;
-        if (name == "crop.left") return 0.0;
-        if (name == "crop.right") return 0.0;
-        if (name == "crop.top") return 0.0;
-        if (name == "crop.bottom") return 0.0;
+        if (paramName == "opacity") return opacity;
+        if (paramName == "transform.x") return 0.0;
+        if (paramName == "transform.y") return 0.0;
+        if (paramName == "transform.scale") return 1.0;
+        if (paramName == "transform.rotation") return 0.0;
+        if (paramName == "transform.anchorX") return 0.5;
+        if (paramName == "transform.anchorY") return 0.5;
+        if (paramName == "crop.left") return 0.0;
+        if (paramName == "crop.right") return 0.0;
+        if (paramName == "crop.top") return 0.0;
+        if (paramName == "crop.bottom") return 0.0;
         return fallback;
     }
     double envelopeAt(Us timelineUs) const { // fade in/out gain 0..1 (audio & opacity), timeline time
@@ -214,20 +214,20 @@ struct Sequence {
     std::optional<Us> outPoint;
     Us playheadUs = 0;
 
-    const Track* findTrack(const std::string& id) const {
-        for (const auto& t : tracks) if (t.id == id) return &t;
+    const Track* findTrack(const std::string& trackId) const {
+        for (const auto& t : tracks) if (t.id == trackId) return &t;
         return nullptr;
     }
-    Track* findTrack(const std::string& id) {
-        for (auto& t : tracks) if (t.id == id) return &t;
+    Track* findTrack(const std::string& trackId) {
+        for (auto& t : tracks) if (t.id == trackId) return &t;
         return nullptr;
     }
-    const Clip* findClip(const std::string& id) const {
-        for (const auto& c : clips) if (c.id == id) return &c;
+    const Clip* findClip(const std::string& clipId) const {
+        for (const auto& c : clips) if (c.id == clipId) return &c;
         return nullptr;
     }
-    Clip* findClip(const std::string& id) {
-        for (auto& c : clips) if (c.id == id) return &c;
+    Clip* findClip(const std::string& clipId) {
+        for (auto& c : clips) if (c.id == clipId) return &c;
         return nullptr;
     }
     std::vector<const Clip*> clipsOnTrack(const std::string& trackId) const {
