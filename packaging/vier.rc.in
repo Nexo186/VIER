@@ -1,0 +1,3 @@
+// Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+#include <windows.h>
+IDI_ICON1 ICON "@CMAKE_SOURCE_DIR@/assets/vier.ico"

@@ -1,0 +1,153 @@
+# Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CTEST_OUTPUT_ON_FAILURE: 1
+
+jobs:
+  windows-msvc:
+    name: Windows MSVC (headless)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DVIER_BUILD_TESTS=ON -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF
+      - name: Build
+        run: cmake --build build/ci
+      - name: Test
+        run: ctest --test-dir build/ci --output-on-failure
+
+  windows-msvc-asan:
+    name: Windows MSVC ASan (headless)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: cmake -S . -B build/ci-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DVIER_BUILD_TESTS=ON -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_SANITIZE=ON
+      - name: Build
+        run: cmake --build build/ci-asan
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+        run: ctest --test-dir build/ci-asan --output-on-failure
+
+  linux-gcc:
+    name: Linux GCC (Qt + FFmpeg)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qt6-base-dev qt6-multimedia-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libfreetype-dev libharfbuzz-dev libgl1-mesa-dev libegl1-mesa-dev
+      - name: Configure
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/ci
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build/ci --output-on-failure
+
+  linux-clang:
+    name: Linux Clang (headless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - name: Configure
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF
+      - name: Build
+        run: cmake --build build/ci
+      - name: Test
+        run: ctest --test-dir build/ci --output-on-failure
+
+  linux-asan:
+    name: Linux ASan+UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - name: Configure
+        run: cmake -S . -B build/ci-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_SANITIZE=ON
+      - name: Build
+        run: cmake --build build/ci-asan
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/ci-asan --output-on-failure 2>&1 | tee asan.log
+      - name: Upload sanitizer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-asan-log
+          path: asan.log
+
+  linux-ubsan:
+    name: Linux UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - name: Configure
+        run: cmake -S . -B build/ci-ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_UBSAN=ON
+      - name: Build
+        run: cmake --build build/ci-ubsan
+      - name: Test
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/ci-ubsan --output-on-failure 2>&1 | tee ubsan.log
+      - name: Upload sanitizer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-ubsan-log
+          path: ubsan.log
+
+  linux-tsan:
+    name: Linux TSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - name: Configure
+        run: cmake -S . -B build/ci-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_TSAN=ON
+      - name: Build
+        run: cmake --build build/ci-tsan
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
+        run: ctest --test-dir build/ci-tsan --output-on-failure 2>&1 | tee tsan.log
+      - name: Upload sanitizer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-tsan-log
+          path: tsan.log

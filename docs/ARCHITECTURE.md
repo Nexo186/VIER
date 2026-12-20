@@ -67,8 +67,9 @@ core ◀── media ◀── render
   ticked by a UI timer (GUI default); the audio sink's processed time can
   become the master clock.
 - Export runs on the `ExportQueue` worker thread; progress flows back via
-  callbacks. Known wart: the queue's resolver factory rebinds a shared
-  resolver from the worker thread (documented in code; not TSan-clean).
+  callbacks. The queue's provider factory creates a resolver owned by the
+  provider callbacks bound to the queue's project copy, so nothing shared
+  with the UI is rebound from the worker thread.
 
 ## Project format
 
@@ -137,9 +138,25 @@ the mixer: `eq`, `compressor`, `noise_reduction`, `limiter`, `gain`.
 | 6 | Color, scopes, text/graphics | Done (tests; font limitation noted) |
 | 7 | Audio mixer and effects | Done (tests) |
 | 8 | Export pipeline + render queue | Done (WAV/AVI/PPM/PNG + FFmpeg MP4/GIF/ProRes/MP3 probed) |
-| 9 | Polish: profiling, recovery, shortcuts, preferences, packaging | Recovery/shortcuts/prefs/CPack/AppImage script done; profiling = test-suite timing only; sanitizer run blocked on this toolchain (see README) |
+| 9 | Polish: profiling, recovery, shortcuts, preferences, packaging | Recovery/shortcuts/prefs/CPack done; profiling = test-suite timing only; sanitizer run blocked on this toolchain (see README) |
 | 10 | GPU compositing and performance | OpenGL 4.5 compositor + golden tests, async prefetch ring, automatic proxies, `vier_bench` + PERFORMANCE.md (measured; see docs) |
 | 11 | GUI completeness and QA | Multicam panel, proxy toggle, FreeType/HarfBuzz shaped text (Arabic/RTL), Qt Test widget suite, `docs/GUI_TEST_PLAN.md` (interactive cases documented as not run) |
+| 12 | Hardening and packaging | MSVC/clang-cl presets, ASan/UBSan/TSan presets + GitHub Actions workflow, randomized stress tests, mutation harness + libFuzzer target, crash-recovery test, CPack ZIP + NSIS installer with runtime deployment and designed icon |
+
+## Testing and CI
+
+- `vier_tests` (in-repo harness) covers the libraries, including GPU golden
+  images, randomized threading stress, project-loader mutation fuzzing and
+  crash recovery.
+- `vier_gui_tests` (Qt Test) covers the widgets offscreen; the manual cases
+  are tracked in `docs/GUI_TEST_PLAN.md`.
+- `vier_bench` produces the numbers in `docs/PERFORMANCE.md`.
+- `fuzz/fuzz_project_loader.cpp` is a libFuzzer target for the project
+  loader and subtitle parsers (`-DVIER_BUILD_FUZZERS=ON`, Clang).
+- `.github/workflows/ci.yml` runs Windows MSVC, MSVC ASan, Linux GCC/Clang
+  and Linux ASan/UBSan/TSan jobs and uploads sanitizer logs. Local ASan is
+  blocked on the MSYS2 toolchain; MSVC presets are provided for developers
+  who have it.
 
 ## Performance notes
 

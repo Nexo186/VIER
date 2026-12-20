@@ -68,7 +68,10 @@ public:
         if (!dummy) { error = "wglCreateContext failed"; return false; }
         wglMakeCurrent(dc_, dummy);
         using CreateContextAttribs = HGLRC(WINAPI*)(HDC, HGLRC, const int*);
-        auto createAttribs = reinterpret_cast<CreateContextAttribs>(wglGetProcAddress("wglCreateContextAttribsARB"));
+        PROC proc = wglGetProcAddress("wglCreateContextAttribsARB");
+        CreateContextAttribs createAttribs = nullptr;
+        static_assert(sizeof(createAttribs) == sizeof(proc), "function pointer size");
+        std::memcpy(&createAttribs, &proc, sizeof(createAttribs));
         wglMakeCurrent(nullptr, nullptr);
         wglDeleteContext(dummy);
         if (!createAttribs) {

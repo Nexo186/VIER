@@ -4,7 +4,9 @@
 #include "vier/core/serialization.hpp"
 #include "vier/core/timeline.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 using namespace vier;
 namespace fs = std::filesystem;
@@ -104,4 +106,104 @@ TEST_CASE(serialization_v0_migration_and_newer_rejected) {
     auto rejected = projectFromJson(future, &err);
     CHECK(!rejected.has_value());
     CHECK(err.find("newer") != std::string::npos);
+}
+
+TEST_CASE(serialization_crash_recovery) {
+    auto dir = fs::temp_directory_path() / "vier_crash_recovery";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    Project p = Project::createDefault("BeforeCrash");
+    std::string path = (dir / "work.vier.json").string();
+    std::string err;
+    REQUIRE(saveProjectToFile(p, path, &err));
+    // Unsaved edits are autosaved; simulate a crash by never saving again.
+    p.name = "RecoveredAfterCrash";
+    Sequence* seq = p.activeSequence();
+    MediaAsset a;
+    a.id = p.newId("asset");
+    a.kind = MediaKind::Video;
+    p.assets.push_back(a);
+    timeline::addClip(*seq, seq->tracks[0].id, a.id, 0, 0, secondsToUs(2), p);
+    REQUIRE(saveAutosave(p, path));
+    // A fresh process opens the saved project and is offered the autosave.
+    auto saved = loadProjectFromFile(path, &err);
+    REQUIRE(saved.has_value());
+    CHECK_EQ(saved->name, std::string("BeforeCrash"));
+    auto recovered = loadAutosave(path, &err);
+    REQUIRE(recovered.has_value());
+    CHECK_EQ(recovered->name, std::string("RecoveredAfterCrash"));
+    REQUIRE(recovered->activeSequence() != nullptr);
+    CHECK_EQ(recovered->activeSequence()->clips.size(), 1u);
+    // A corrupted autosave is rejected cleanly, not by crashing.
+    {
+        std::ofstream out(autosavePathFor(path), std::ios::trunc);
+        out << "{ this is not json";
+    }
+    auto bad = loadAutosave(path, &err);
+    CHECK(!bad.has_value());
+    CHECK(!err.empty());
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE(serialization_project_loader_mutation_harness) {
+    struct Rng {
+        std::uint32_t state;
+        explicit Rng(std::uint32_t s) : state(s ? s : 1u) {}
+        std::uint32_t next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
+        int range(int n) { return n <= 0 ? 0 : static_cast<int>(next() % static_cast<std::uint32_t>(n)); }
+    };
+    Project p = Project::createDefault("MutationBase");
+    Sequence* seq = p.activeSequence();
+    MediaAsset a;
+    a.id = p.newId("asset");
+    a.kind = MediaKind::Video;
+    a.path = "clip.mp4";
+    a.width = 640;
+    a.height = 360;
+    p.assets.push_back(a);
+    std::string clipId = timeline::addClip(*seq, seq->tracks[0].id, a.id, 0, 0, secondsToUs(2), p);
+    Clip* clip = seq->findClip(clipId);
+    REQUIRE(clip != nullptr);
+    clip->effects.push_back(EffectInstance{"blur", true, {{"radius", 4.0}}, {}, {}});
+    clip->mask.shape = Mask::Shape::Rectangle;
+    const std::string base = projectToJson(p);
+
+    Rng rng(0x51ED270Bu);
+    int accepted = 0, rejected = 0;
+    for (int iter = 0; iter < 600; ++iter) {
+        std::string s = base;
+        int mutations = 1 + rng.range(6);
+        for (int m = 0; m < mutations && !s.empty(); ++m) {
+            switch (rng.range(5)) {
+                case 0: s[static_cast<std::size_t>(rng.range(static_cast<int>(s.size())))] = static_cast<char>(rng.range(256)); break;
+                case 1: s.insert(s.begin() + rng.range(static_cast<int>(s.size())), static_cast<char>(rng.range(256))); break;
+                case 2: s.erase(s.begin() + rng.range(static_cast<int>(s.size()))); break;
+                case 3: s.resize(static_cast<std::size_t>(rng.range(static_cast<int>(s.size())))); break;
+                default: {
+                    std::size_t at = static_cast<std::size_t>(rng.range(static_cast<int>(s.size())));
+                    std::size_t len = std::min<std::size_t>(static_cast<std::size_t>(rng.range(24)), s.size() - at);
+                    s.insert(at, s.substr(at, len));
+                    break;
+                }
+            }
+        }
+        std::string err;
+        bool threw = false;
+        try {
+            auto loaded = projectFromJson(s, &err);
+            if (loaded) {
+                ++accepted;
+                CHECK(loaded->schemaVersion <= Project::kCurrentSchemaVersion);
+                CHECK(!loaded->sequences.empty());
+            } else {
+                ++rejected;
+            }
+        } catch (...) {
+            threw = true;
+        }
+        CHECK(!threw);
+    }
+    CHECK_EQ(accepted + rejected, 600);
+    CHECK(rejected > 0);
 }

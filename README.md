@@ -18,7 +18,7 @@ FFmpeg 8).
 # Linux (Debian/Ubuntu): qt6-base-dev libavcodec-dev libavformat-dev libswscale-dev libswresample-dev ninja-build
 # Windows (MSYS2 UCRT64): pacman -S mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-multimedia mingw-w64-ucrt-x86_64-ffmpeg ninja
 ./Build.sh            # or Build.bat on Windows
-build/linux-release/vier_tests   # 41 tests (GPU/text cases skip when unavailable)
+build/linux-release/vier_tests   # 47 tests (GPU/text cases skip when unavailable)
 build/linux-release/vier sample ./demo
 build/linux-release/vier export demo/sample.vier.json demo/movie.mp4 --preset youtube_1080p
 build/linux-release/vier_bench   # CPU/GPU compositing, scrub and export benchmark
@@ -92,7 +92,7 @@ vcpkg-based builds.
 `media/` decode/probe/cache/playback · `render/` compositor/effects/color/
 scopes/text · `audio/` mixer/effects/clock/recorder · `export/` presets/
 encoders/queue · `ui/` Qt widgets (no business logic) · `app/` headless CLI ·
-`tests/` in-repo test harness + 41 test cases (385 checks in the full build).
+`tests/` in-repo test harness + 47 test cases (1414 checks in the full build).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module contracts and
 the documented standard-behavior decisions.
@@ -101,7 +101,7 @@ the documented standard-behavior decisions.
 
 - Full build (Qt 6.10 + FFmpeg 8.0, GCC 15, `-Wall -Wextra -Wpedantic`, no
   warnings): `vier` CLI, `vier_gui`, `vier_tests` all link.
-- `vier_tests`: **41 passed, 0 failed, 385 checks** (full Qt+FFmpeg+GL build) — core math/JSON/
+- `vier_tests`: **47 passed, 0 failed, 1414 checks** (full Qt+FFmpeg+GL build) — core math/JSON/
   keyframes, every timeline operation, serialization round-trip + v0
   migration, media probe/decode/cache/playback/subtitles, render
   blend/transform/effects/color/LUT/scopes/text/nested sequences,
@@ -111,7 +111,7 @@ the documented standard-behavior decisions.
 - FFmpeg exports verified with `ffprobe` on this machine: H.264+AAC MP4
   (YouTube preset), GIF, ProRes 422 + PCM MOV, MP3 audio-only.
 - Headless configuration (Qt off, FFmpeg off) builds and passes the same
-  suite (369 checks; FFmpeg- and font-specific checks compile out or skip),
+  suite (1398 checks; FFmpeg- and font-specific checks compile out or skip),
   and the AVI/WAV software exports work there.
 - GUI: launched offscreen (`QT_QPA_PLATFORM=offscreen`, `VIER_SMOKE=1`)
   with the sample project — starts, opens the project, exits 0. It was
@@ -121,8 +121,14 @@ the documented standard-behavior decisions.
   edits, multicam angle switch + undo + angle assignment, and the
   main-window proxy/GPU/multicam controls. See
   [docs/GUI_TEST_PLAN.md](docs/GUI_TEST_PLAN.md).
-- Packaging: `cpack -G ZIP` produces a Windows ZIP package (Qt runtime
-  deployed via `windeployqt` when available at install time).
+- Packaging: `cpack -G ZIP` and `cpack -G NSIS` produce
+  `vier-0.1.0-Windows-AMD64.zip` (28 MB) and `.exe` (66 MB) on this machine,
+  with the Qt runtime deployed by `windeployqt`, FFmpeg/HarfBuzz/FreeType/
+  MinGW runtime DLLs collected by `scripts/deploy-runtime.cmake`, and the
+  designed icon. The NSIS installer was silently installed into a temp
+  directory and the installed `vier_gui.exe` launched with a
+  Windows-only PATH (exit 0); `vier.exe version` works there too. It was
+  not tried on a second, physically clean machine.
 - Measured export speed (dev machine, Release): a 1 s 1080p H.264+AAC
   export from the 320×180 sample source took ~13 s — the CPU compositor
   is the bottleneck (see Known limitations).
@@ -130,7 +136,16 @@ the documented standard-behavior decisions.
   Clang `-fsanitize=address,undefined`, but the link step cannot complete
   on this Windows/MSYS2 toolchain (no `libclang_rt.asan` for the MinGW
   target ships in MSYS2's compiler-rt; GCC's `libasan` is likewise absent).
-  The preset is expected to link and run on Linux GCC/Clang. **Not run.**
+  MSVC presets (`windows-msvc`, `windows-msvc-asan`) and UBSan/TSan presets
+  exist; MSVC is not installed on this machine, so the ASan run happened
+  only in the CI workflow (not executed in this session). **Not run
+  locally.**
+- Hardening (local): three randomized threading stress tests (frame cache,
+  prefetch ring with random clears, thread pool), a 600-input mutation
+  harness for the project loader, and a crash-recovery test pass as part
+  of the 47-case suite. Application Verifier is not available here;
+  `VIER_DEBUG_HEAP=1` enables the MSVC debug heap with leak checking when
+  built with MSVC.
 - GPU compositor: golden-image tests against the CPU reference pass on this
   machine (NVIDIA Quadro P1000, OpenGL 4.5) within the documented tolerance
   (max channel diff ≤ 4): transform 1, mask 1, all 15 blend modes 0,
@@ -171,9 +186,10 @@ the documented standard-behavior decisions.
   reverse playback (documented simplification). Ripple operations affect
   the edited track (and, for `rippleShiftAllTracks`, optionally all tracks
   via API; the UI uses same-track ripple, matching common NLE behavior).
-- The export queue's provider factory rebinds a shared resolver from the
-  worker thread while the UI may use it — acceptable for the current
-  single-user GUI, but it is not TSan-clean by design (noted in code).
+- The NSIS installer was verified by silent install + launch on this machine
+  with a restricted PATH, not on a second clean Windows machine. The CI
+  workflow (MSVC, Linux GCC/Clang, ASan/UBSan/TSan) is written but was not
+  executed in this session.
 - Curve-editor drags mutate keyframes live without discrete undo steps.
 - Stabilization is offset-based (measured/smoothed translations), not
   feature-tracked optical stabilization.
@@ -209,6 +225,17 @@ Status key: ✅ done and verified · 🚧 implemented, verification pending ·
   export.
 - [x] ✅ **Phase 9 — Polish (v0.1.0):** crash recovery/autosave, customizable
   shortcuts, workspaces, preferences, CPack packaging, GitHub release.
+- [x] ✅ **Phase 10 — GPU compositing and performance:** OpenGL 4.5
+  compositor (CPU reference fallback), golden-image tests, async decode
+  prefetch ring, automatic proxies, off-thread preview worker,
+  `vier_bench` + `docs/PERFORMANCE.md`.
+- [x] ✅ **Phase 11 — GUI completeness and QA:** multicam panel, proxy
+  toggle, FreeType/HarfBuzz shaped text (Arabic/RTL), Qt Test widget suite,
+  `docs/GUI_TEST_PLAN.md` (interactive cases honestly marked not run).
+- [x] ✅ **Phase 12 — Hardening and packaging:** MSVC/clang-cl presets,
+  sanitizer/UBSan/TSan presets + CI workflow, threading stress tests,
+  mutation fuzzing harness + libFuzzer target, crash-recovery test, CPack
+  ZIP + NSIS installer with runtime deployment and designed icon.
 
 ### Next (v0.2+)
 
@@ -229,10 +256,10 @@ Status key: ✅ done and verified · 🚧 implemented, verification pending ·
   fallback but untested on real GPUs.
 - [ ] ⬜ **GUI gaps** — curve-editor undo steps, feature-tracked
   stabilization.
-- [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds, AppImage
-  build in CI (script ready in `scripts/package-appimage.sh`), signed
-  Windows installer (NSIS config ready), tagged releases.
-- [ ] ⬜ **Designed icon/branding** — replace the placeholder AppImage icon.
+- [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds and signed
+  Windows/Linux releases.
+- [ ] ⬜ **Branding polish** — expand the designed icon into a full visual
+  identity (the current `assets/vier.ico` is a first designed pass).
 
 ## AI Disclosure
 

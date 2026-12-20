@@ -171,7 +171,7 @@ recovery cases, `.github/workflows/ci.yml`, packaging/icon assets,
   prefetch-ring and proxy-policy tests.
 
 **Verification (Phase 10):** full MSYS2 GCC 15.2 + Qt 6.10 + FFmpeg 8 build;
-41 test cases / 385 checks pass including GPU golden images on an NVIDIA
+47 test cases / 1414 checks pass including GPU golden images on an NVIDIA
 Quadro P1000 (OpenGL 4.5); `vier_bench` measured 31.7 fps GPU vs 2.6 fps
 CPU at 1080p × 3 layers, scrub p95 34.4 ms; GUI offscreen smoke launch
 exits 0.
@@ -196,6 +196,32 @@ inspector edits, multicam switch/undo/assign, main-window controls); shaped
 text test passes with `freetype+harfbuzz` using Segoe UI (Arabic lam-alef
 shaping and centered RTL run); GUI smoke launch exits 0. Interactive GUI
 cases are documented as not run in `docs/GUI_TEST_PLAN.md`.
+
+**Phase 12 (hardening and packaging):**
+- `CMakeLists.txt`: `VIER_UBSAN`/`VIER_TSAN`, MSVC `/fsanitize=address`,
+  libFuzzer option, Windows RC icon, NSIS settings, runtime deployment.
+- `CMakePresets.json`: `windows-msvc`, `windows-msvc-asan`,
+  `windows-clang-cl`, `linux-ubsan`, `linux-tsan`.
+- `tests/test_stress.cpp` (frame cache/prefetch/thread-pool stress with
+  randomized delays), `tests/test_serialization.cpp` (crash recovery and a
+  600-input project-loader mutation harness), `tests/test_main.cpp`
+  (`VIER_DEBUG_HEAP=1` MSVC debug heap), `fuzz/fuzz_project_loader.cpp`.
+- `.github/workflows/ci.yml`: Windows MSVC + MSVC ASan, Linux GCC/Clang,
+  Linux ASan/UBSan/TSan with sanitizer-log artifacts.
+- `packaging/vier.rc.in`, `scripts/deploy-runtime.cmake`,
+  `scripts/make-icon.py`, `assets/vier-icon.png`, `assets/vier.ico`;
+  removed `scripts/package-appimage.sh`.
+- `ui/src/main_window.cpp`: export factory now gives the worker its own
+  resolver instead of rebinding the UI's shared one (TSan wart fixed).
+
+**Verification (Phase 12):** full build 47 cases / 1414 checks pass;
+headless 47 / 1398; Qt widget suite 6 passed (4 cases). CPack produced a
+28 MB ZIP and a 66 MB NSIS installer; the NSIS installer was silently
+installed into a temp directory and the installed GUI launched with a
+Windows-only PATH (exit 0), and `vier.exe version` works from the install.
+ASan/UBSan/TSan were **not run locally**: MSVC is not installed and the
+MSYS2 UCRT64 toolchain ships no ASan runtime. Application Verifier is not
+available. The CI workflow is written but was not executed in this session.
 
 **Commits:** see the phase commits below (every commit carries
 `AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).

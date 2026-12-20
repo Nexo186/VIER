@@ -29,6 +29,40 @@
       }
     },
     {
+      "name": "windows-msvc",
+      "displayName": "Windows MSVC (Ninja, developer prompt)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-msvc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "cl.exe",
+        "CMAKE_CXX_COMPILER": "cl.exe",
+        "VIER_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-msvc-asan",
+      "displayName": "Windows MSVC ASan (Ninja, developer prompt)",
+      "inherits": "windows-msvc",
+      "binaryDir": "${sourceDir}/build/windows-msvc-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "VIER_SANITIZE": "ON"
+      }
+    },
+    {
+      "name": "windows-clang-cl",
+      "displayName": "Windows clang-cl (Ninja, developer prompt)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-clang-cl",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang-cl.exe",
+        "CMAKE_CXX_COMPILER": "clang-cl.exe",
+        "VIER_BUILD_TESTS": "ON"
+      }
+    },
+    {
       "name": "sanitizers",
       "displayName": "ASan+UBSan (GCC/Clang)",
       "generator": "Ninja",
@@ -37,6 +71,30 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "VIER_BUILD_TESTS": "ON",
         "VIER_SANITIZE": "ON",
+        "VIER_BUILD_UI": "OFF"
+      }
+    },
+    {
+      "name": "linux-ubsan",
+      "displayName": "UBSan (GCC/Clang, Linux CI)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-ubsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VIER_BUILD_TESTS": "ON",
+        "VIER_UBSAN": "ON",
+        "VIER_BUILD_UI": "OFF"
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "displayName": "TSan (GCC/Clang, Linux CI)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VIER_BUILD_TESTS": "ON",
+        "VIER_TSAN": "ON",
         "VIER_BUILD_UI": "OFF"
       }
     },
@@ -57,12 +115,23 @@
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "windows-mingw-ucrt", "configurePreset": "windows-mingw-ucrt" },
+    { "name": "windows-msvc", "configurePreset": "windows-msvc" },
+    { "name": "windows-msvc-asan", "configurePreset": "windows-msvc-asan" },
+    { "name": "windows-clang-cl", "configurePreset": "windows-clang-cl" },
     { "name": "sanitizers", "configurePreset": "sanitizers" },
+    { "name": "linux-ubsan", "configurePreset": "linux-ubsan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
     { "name": "headless", "configurePreset": "headless" }
   ],
   "testPresets": [
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "windows-mingw-ucrt", "configurePreset": "windows-mingw-ucrt" },
+    { "name": "windows-msvc", "configurePreset": "windows-msvc" },
+    { "name": "windows-msvc-asan", "configurePreset": "windows-msvc-asan" },
+    { "name": "windows-clang-cl", "configurePreset": "windows-clang-cl" },
+    { "name": "sanitizers", "configurePreset": "sanitizers" },
+    { "name": "linux-ubsan", "configurePreset": "linux-ubsan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
     { "name": "headless", "configurePreset": "headless" }
   ]
 }

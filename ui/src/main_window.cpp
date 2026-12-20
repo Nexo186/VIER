@@ -734,10 +734,22 @@ void MainWindow::startExport() {
         return;
     }
     if (!exportQueueStarted_) {
-        exportQueue_.start(project_, [this](const Project& proj, FrameProvider& fp, AudioProvider& ap) {
-            holder_->bind(proj, cache_);
-            fp = makeFrameProvider(*holder_->resolver);
-            ap = makeAudioProvider(*holder_->resolver);
+        // The queue renders on its own worker thread. Give it a resolver
+        // owned by the provider callbacks (never the UI's holder_), so no
+        // shared resolver is rebound from the worker thread.
+        IDecoder* decoder = &holder_->decoder;
+        FrameCache* cache = &cache_;
+        ProxyPolicy policy = forceProxyAction_ && forceProxyAction_->isChecked()
+                                 ? ProxyPolicy::On
+                                 : (proxyButton_ && proxyButton_->isChecked() ? ProxyPolicy::Auto : ProxyPolicy::Off);
+        exportQueue_.start(project_, [decoder, cache, policy](const Project& proj, FrameProvider& fp, AudioProvider& ap) {
+            auto resolver = std::make_shared<AssetResolver>(proj, *decoder, cache, policy);
+            fp = [resolver](const MediaAsset& asset, Us sourceUs, int w, int h) {
+                return resolver->frameAt(asset, sourceUs, w, h);
+            };
+            ap = [resolver](const MediaAsset& asset, Us startUs, Us endUs, int sr, int ch) {
+                return resolver->audioRange(asset, startUs, endUs, sr, ch);
+            };
         });
         exportQueueStarted_ = true;
     }
