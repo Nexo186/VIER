@@ -100,3 +100,21 @@ typedef void*(APIENTRYP PFNGLMAPBUFFERRANGEPROC)(GLenum target, GLintptr offset,
 typedef GLboolean(APIENTRYP PFNGLUNMAPBUFFERPROC)(GLenum target);
 
 #endif // VIER_HAS_SYSTEM_GLEXT
+
+#ifdef _WIN32
+#if defined(__has_include)
+#if __has_include(<GL/wglext.h>)
+#include <GL/wglext.h>
+#define VIER_HAS_SYSTEM_WGLEXT 1
+#endif
+#endif
+#ifndef VIER_HAS_SYSTEM_WGLEXT
+/* Minimal WGL extension tokens (values from the Khronos registry). */
+#define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
+#define WGL_CONTEXT_MINOR_VERSION_ARB 0x2092
+#define WGL_CONTEXT_PROFILE_MASK_ARB 0x9126
+#define WGL_CONTEXT_CORE_PROFILE_BIT_ARB 0x00000001
+#define WGL_CONTEXT_FLAGS_ARB 0x2094
+#define WGL_CONTEXT_DEBUG_BIT_ARB 0x00000001
+#endif
+#endif

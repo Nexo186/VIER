@@ -5,7 +5,7 @@
 #ifdef _WIN32
 
 #include <cstring>
-#include <GL/wglext.h>
+#include "gl_compat.hpp"
 
 namespace vier::gl {
 namespace {
