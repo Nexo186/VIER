@@ -114,6 +114,7 @@ Project makeSmallProject(Us clipDur, Rational fps = Rational{30, 1}) {
     return p;
 }
 
+#ifdef VIER_HAS_FFMPEG
 FrameProvider gradientProvider(const std::string& imgId, int delayMs = 0) {
     return [imgId, delayMs](const MediaAsset& a, Us, int w, int h) -> std::optional<Frame> {
         if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
@@ -134,7 +135,6 @@ AudioProvider silentAudioProvider() {
     };
 }
 
-#ifdef VIER_HAS_FFMPEG
 ExportPreset smallPreset(const std::string& codec = "h264") {
     ExportPreset p;
     p.id = "test_small";

@@ -44,9 +44,11 @@ const HwDef kHwDefs[] = {
     {"av1_amf", "av1", EncoderVendor::Amf},
 };
 
+#ifdef VIER_HAS_FFMPEG
 const char* const kSoftwareNamesH264[] = {"libx264"};
 const char* const kSoftwareNamesHevc[] = {"libx265"};
 const char* const kSoftwareNamesAv1[] = {"libsvtav1", "libaom-av1", "librav1e"};
+#endif
 
 std::mutex g_mutex;
 // Per-encoder probe result cache. Encoders are probed lazily: auto selection
@@ -318,6 +320,7 @@ EncoderPlan planVideoEncoder(const std::string& codec, const std::string& userCh
     EncoderPlan plan;
     plan.requested = userChoice.empty() ? "auto" : userChoice;
 #ifndef VIER_HAS_FFMPEG
+    (void)codec;
     plan.warning = "FFmpeg support was not compiled in";
     return plan;
 #else
