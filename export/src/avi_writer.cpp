@@ -118,7 +118,6 @@ bool AviWriter::open(const std::string& path, int width, int height, Rational fp
     writeU32At(videoStrlSizePos, static_cast<std::uint32_t>(videoStrlEnd - videoStrlListPos - 8));
     (void)strhSizePosV_;
 
-    std::streampos strhSizePosA_{};
     if (audioStream_) {
         std::streampos audioStrlListPos = file_.tellp();
         putTag("LIST");
