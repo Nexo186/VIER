@@ -777,7 +777,7 @@ struct GpuCompositor::Impl {
     // Renders layers into the pooled targets; returns the texture/FBO that
     // holds the final composite (one of canvasTex/scratchTex and its FBO).
     void renderLayersToFbo(const std::vector<GpuLayer>& layers, int outW, int outH,
-                           Tex*& outTex, GLuint& outFbo) {
+                           Tex*& resultTex, GLuint& resultFbo) {
         Tex* cur = &canvasTex;
         Tex* other = &scratchTex;
         GLuint curFbo = canvasFbo;
@@ -825,8 +825,8 @@ struct GpuCompositor::Impl {
             std::swap(cur, other);
             std::swap(curFbo, otherFbo);
         }
-        outTex = cur;
-        outFbo = curFbo;
+        resultTex = cur;
+        resultFbo = curFbo;
     }
 
     bool needsCpuFallback(const Sequence& sequence, Us timeUs) const {
@@ -987,17 +987,17 @@ struct GpuCompositor::Impl {
         drawQuad(p);
     }
 
-    void runBlend(const Tex& dstTex, const Tex& srcTex, const Tex& outTex, GLuint fbo,
+    void runBlend(const Tex& dstTex, const Tex& srcLayerTex, const Tex& targetTex, GLuint fbo,
                   BlendMode mode, double opacity) {
         auto& gl = api();
-        bindTarget(fbo, outTex.w, outTex.h);
+        bindTarget(fbo, targetTex.w, targetTex.h);
         GLuint p = blendProg.id;
         gl.glUseProgram(p);
         gl.glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, dstTex.id);
         gl.glUniform1i(u(p, "uDst"), 0);
         gl.glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, srcTex.id);
+        glBindTexture(GL_TEXTURE_2D, srcLayerTex.id);
         gl.glUniform1i(u(p, "uSrc"), 1);
         gl.glUniform1i(u(p, "uMode"), static_cast<int>(mode));
         gl.glUniform1f(u(p, "uOpacity"), static_cast<float>(opacity));

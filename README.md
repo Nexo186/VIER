@@ -155,18 +155,25 @@ the documented standard-behavior decisions.
   `export_force_cpu`. See
   [docs/GUI_TEST_PLAN.md](docs/GUI_TEST_PLAN.md).
 - Packaging: `cpack -G ZIP` and `cpack -G NSIS` produce
-  `vier-0.1.0-Windows-AMD64.zip` (89.6 MB) and `.exe` (66.1 MB) on this
-  machine (rebuilt 2026-12-21; the ZIP now includes the full Qt runtime
-  plus FFmpeg/HarfBuzz/FreeType/MinGW DLLs), with the Qt runtime deployed
-  by `windeployqt`, extra runtime DLLs collected by
-  `scripts/deploy-runtime.cmake`, and the designed icon. The NSIS
-  installer was silently installed into a temp directory; the installed
-  `vier.exe version` printed `VIER 0.1.0` and the installed `vier_gui.exe`
-  launched and exited 0 with `VIER_SMOKE=1` under a Windows-only PATH. The
-  package ships the `qwindows` platform plugin only (not `qoffscreen`), so
-  offscreen smoke testing applies to the build tree, not the install. It
-  was not tried on a second, physically clean machine (clean-VM test: not
-  run; checklist in `docs/GUI_TEST_PLAN.md`).
+  `vier-0.1.0-Windows-AMD64.zip` (89.7 MB) and `.exe` (66.1 MB) on this
+  machine (rebuilt 2026-12-21; the ZIP includes the full Qt runtime plus
+  FFmpeg/HarfBuzz/FreeType/MinGW DLLs), with the Qt runtime deployed by
+  `windeployqt`, extra runtime DLLs collected by
+  `scripts/deploy-runtime.cmake`, and the designed icon. **Release vs
+  smoke packaging split:** release packages ship only the desktop Qt
+  platform plugin (`qwindows.dll`). Packaging runs that need the headless
+  `offscreen` platform (smoke tests) opt in with
+  `-DVIER_PACKAGE_OFFSCREEN_PLUGIN=ON`, which passes
+  `--include-plugins qoffscreen` to `windeployqt` and adds `qoffscreen.dll`
+  to a separate smoke/test package; this option defaults to `OFF` and is
+  not enabled for the release installer/ZIP. Verified on this machine: the
+  release NSIS installer silently installed into a temp directory had only
+  `qwindows.dll` in `bin/platforms`, `vier.exe version` printed `VIER 0.1.0`
+  and `vier_gui.exe` with `VIER_SMOKE=1` exited 0 under a Windows-only
+  PATH; a smoke package built with the option `ON` shipped both plugins
+  and its installed `vier_gui.exe` exited 0 with `QT_QPA_PLATFORM=offscreen`.
+  It was not tried on a second, physically clean machine (clean-VM test:
+  not run; checklist in `docs/GUI_TEST_PLAN.md`).
 - Measured export speed (dev machine, Release): before Phase 13 a 1 s
   1080p H.264+AAC export took ~12.06 s (CPU compositor bottleneck); after
   Phase 13 (GPU compositor + hardware encoder + thread pipeline) 1 s takes
@@ -224,11 +231,15 @@ the documented standard-behavior decisions.
   (Phase 13C) probes nine FFmpeg encoders (H.264/HEVC/AV1 x NVENC/QSV/AMF)
   by opening and encoding test frames, prefers the first available per
   codec, supports explicit choices and mid-job fallback; on this machine
-  `h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `hevc_qsv` are available and were
-  exercised (`av1_nvenc` and all AMF/AV1 encoders are unavailable here and
-  recorded as not run). Rate-control mapping (VBR/CBR/CQ) is tested with
-  the software encoder; hardware rate-control variants on other drivers
-  were not exhaustively validated.
+  `h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `hevc_qsv` passed the probe
+  (open + test-frame encode); end-to-end export was exercised with
+  `h264_nvenc` (benchmark and pipeline tests), `h264_qsv` (mid-job fallback
+  test) and `libx264` (software benchmark/tests), while `hevc_nvenc` and
+  `hevc_qsv` were probe-only (HEVC export not run). `av1_nvenc` and all
+  AMF/AV1 encoders are unavailable here and recorded as not run.
+  Rate-control mapping (VBR/CBR/CQ) is tested with the software encoder;
+  hardware rate-control variants on other drivers were not exhaustively
+  validated.
 - Proxy media is a downscaled still frame per asset (`generateProxy` writes
   a PPM thumbnail or resampled WAV), not a full-motion proxy; it is used
   automatically for heavy sources during playback (toggle in the transport
@@ -325,8 +336,10 @@ Status key: ✅ done and verified · 🚧 implemented, verification pending ·
   `docs/PERFORMANCE.md`.
 - [x] ✅ **Hardware encode selection (Phase 13C)** - NVENC/QSV/AMF
   H.264/HEVC/AV1 probe by real test encode, automatic/explicit selection,
-  mid-job fallback, rate-control mapping; NVENC/QSV H.264+HEVC verified on
-  the dev machine, AMF and AV1 hardware unavailable (not run).
+  mid-job fallback, rate-control mapping; `h264_nvenc`/`h264_qsv` H.264
+  export and all four NVENC/QSV H.264/HEVC probes verified on the dev
+  machine (HEVC export itself not run), AMF and AV1 hardware unavailable
+  (not run).
 - [ ] ⬜ **GUI gaps** — curve-editor undo steps, feature-tracked
   stabilization.
 - [ ] ⬜ **Cross-platform CI + releases** — Linux/macOS builds and signed

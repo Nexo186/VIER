@@ -15,6 +15,7 @@ option(VIER_SANITIZE "Enable ASan+UBSan (GCC/Clang) or ASan (MSVC)" OFF)
 option(VIER_UBSAN "Enable UBSan only (GCC/Clang)" OFF)
 option(VIER_TSAN "Enable ThreadSanitizer (GCC/Clang)" OFF)
 option(VIER_BUILD_FUZZERS "Build libFuzzer targets (Clang only)" OFF)
+option(VIER_PACKAGE_OFFSCREEN_PLUGIN "Bundle the Qt offscreen platform plugin in packages (smoke/test packaging only; release installers ship qwindows only)" OFF)
 
 if(VIER_SANITIZE AND VIER_TSAN)
     message(FATAL_ERROR "VIER_SANITIZE and VIER_TSAN cannot be enabled together")
@@ -365,12 +366,20 @@ install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/vier OPTIONAL)
 install(FILES assets/vier-icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons OPTIONAL)
 
 # Windows: deploy Qt plugins/runtime next to vier_gui.exe in the install tree.
+# Release packages ship only windeployqt's default desktop (qwindows) platform
+# plugin. Packaging runs that need the offscreen platform (smoke-test
+# packages, headless CI install tests) opt in with VIER_PACKAGE_OFFSCREEN_PLUGIN.
 if(WIN32 AND VIER_HAS_QT)
     get_filename_component(VIER_QT_BIN_DIR "${Qt6Core_DIR}/../../../bin" ABSOLUTE)
+    if(VIER_PACKAGE_OFFSCREEN_PLUGIN)
+        set(VIER_QT_DEPLOY_PLUGIN_ARGS "--include-plugins qoffscreen")
+    else()
+        set(VIER_QT_DEPLOY_PLUGIN_ARGS "")
+    endif()
     install(CODE "
         find_program(WINDEPLOYQT_EXECUTABLE NAMES windeployqt windeployqt6 windeployqt-qt6 HINTS \"${VIER_QT_BIN_DIR}\")
         if(WINDEPLOYQT_EXECUTABLE)
-            execute_process(COMMAND \"\${WINDEPLOYQT_EXECUTABLE}\" --no-translations \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/vier_gui.exe\" COMMAND_ERROR_IS_FATAL ANY)
+            execute_process(COMMAND \"\${WINDEPLOYQT_EXECUTABLE}\" --no-translations ${VIER_QT_DEPLOY_PLUGIN_ARGS} \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/vier_gui.exe\" COMMAND_ERROR_IS_FATAL ANY)
             message(STATUS \"VIER: windeployqt deployed Qt runtime into the install tree\")
         else()
             message(WARNING \"VIER: windeployqt not found in ${VIER_QT_BIN_DIR}; package will need Qt runtime DLLs on the target\")

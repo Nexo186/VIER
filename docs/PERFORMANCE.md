@@ -112,6 +112,9 @@ Notes on the four runs:
   prints elapsed, frames, fps, real-time speed, encoder, compositor, CPU
   usage, peak working set and GPU utilization (NVML if available).
 - Hardware coverage on this machine: `h264_nvenc`, `hevc_nvenc`,
-  `h264_qsv`, `hevc_qsv` probe available; `av1_nvenc`, all AMF encoders and
-  all AV1 hardware encoders are unavailable here and are recorded as not
-  run in the Phase 13 report.
+  `h264_qsv`, `hevc_qsv` passed the encoder probe (open + test-frame
+  encode). End-to-end export was exercised with `h264_nvenc` (benchmark
+  and export tests), `h264_qsv` (mid-job fallback test) and `libx264`
+  (software encoder runs); `hevc_nvenc`/`hevc_qsv` end-to-end HEVC export
+  was not run, and `av1_nvenc`, all AMF encoders and all AV1 hardware
+  encoders are unavailable here and recorded as not run.

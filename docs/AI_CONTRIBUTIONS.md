@@ -382,31 +382,57 @@ Windows-only; Linux/sanitizer checks in GitHub Actions.
   Release with FFmpeg off: 49 passed, 0 failed, 14 skipped (FFmpeg
   pipeline cases, reason "FFmpeg support not compiled in"), 1479 checks.
 - Installer rebuild (2026-12-21): `cpack -G ZIP` produced
-  `vier-0.1.0-Windows-AMD64.zip` (89,645,926 bytes) and `cpack -G NSIS`
-  produced `vier-0.1.0-Windows-AMD64.exe` (66,082,709 bytes), both in
+  `vier-0.1.0-Windows-AMD64.zip` (89,646,074 bytes) and `cpack -G NSIS`
+  produced `vier-0.1.0-Windows-AMD64.exe` (66,082,667 bytes), both in
   `build/win-full/`; staged `vier.exe`/`vier_gui.exe` hashes match the
-  fresh build. Silent install to a temp dir: `vier.exe version` printed
-  `VIER 0.1.0` (exit 0) with a Windows-only PATH; installed
-  `vier_gui.exe` with `VIER_SMOKE=1` exited 0 using the default
-  `qwindows` platform. Forcing `QT_QPA_PLATFORM=offscreen` on the
-  installed copy fails because the package deploys only the `qwindows`
-  platform plugin (not `qoffscreen`); offscreen runs apply to the build
-  tree. Clean-VM test still **not run**.
+  fresh build. Release packages ship only `platforms/qwindows.dll`; the
+  offscreen platform plugin is opt-in for smoke/test packaging via the
+  CMake option `VIER_PACKAGE_OFFSCREEN_PLUGIN=ON` (default `OFF`, passes
+  `--include-plugins qoffscreen` to `windeployqt`) and is not part of the
+  release installer/ZIP. Verified:
+  - Release NSIS silent install to a temp dir: `bin/platforms` contains
+    only `qwindows.dll`; `vier.exe version` printed `VIER 0.1.0` (exit 0)
+    with a Windows-only PATH; installed `vier_gui.exe` with `VIER_SMOKE=1`
+    on the default `windows` platform exited 0.
+  - Smoke package built in a separate build tree with
+    `VIER_PACKAGE_OFFSCREEN_PLUGIN=ON` (ZIP + NSIS): `bin/platforms`
+    contains `qoffscreen.dll` and `qwindows.dll`; silent install had
+    `vier.exe version` = `VIER 0.1.0` and installed `vier_gui.exe` with
+    `VIER_SMOKE=1` + `QT_QPA_PLATFORM=offscreen` exited 0.
+  - An earlier smoke attempt on a package without `qoffscreen.dll` using
+    `QT_QPA_PLATFORM=offscreen` produced the Qt dialog "no Qt platform
+    plugin could be initialized ... available platform plugins are:
+    windows"; that is why the opt-in smoke-package option exists.
+  Clean-VM test still **not run**.
 
 **Installer note:** the ZIP grew from the earlier 28 MB entry because it
 now includes the deployed Qt runtime and full FFmpeg DLL set (141 entries).
 
+**MSVC CI fix (follow-up):** CI run `50863168347` for `6e8798b` passed all
+5 Linux jobs (including the FFmpeg-enabled ASan+UBSan, UBSan and TSan
+jobs) and failed both Windows MSVC jobs on `C4458` warnings-as-errors in
+`render/src/gpu_compositor.cpp`: parameters `outTex`, `outFbo` in
+`renderLayersToFbo` and `srcTex`, `outTex` in `runBlend` shadowed class
+members. Fixed by renaming them to `resultTex`/`resultFbo` and
+`srcLayerTex`/`targetTex`; rebuilt locally (MSYS2 GCC: 63 passed; Clang
+`-Wshadow` headless build clean) and repackaged.
+
 **CI:** run `50860049220` (commit `346e8bd`) — all 7 jobs succeeded
 (Windows MSVC, Windows MSVC ASan, Linux GCC Qt+FFmpeg, Linux Clang,
 Linux ASan+UBSan, Linux UBSan, Linux TSan). That run still had FFmpeg off
-in the sanitizer jobs; the Phase 13 commit enables FFmpeg there, and its
-run result is recorded in the final Phase 13 report.
+in the sanitizer jobs. Run `50863168347` (`6e8798b`) enabled FFmpeg in
+the sanitizer jobs: Linux GCC, Linux Clang, ASan+UBSan, UBSan and TSan
+all succeeded; the two Windows MSVC jobs failed on the `C4458` warnings
+fixed in the follow-up commit, whose CI run result is recorded below in
+the Phase 13 final report / final CI status update.
 
 **Not run / not verified:**
 - MSVC and sanitizer builds locally (MSVC not installed; MSYS2 has no
   sanitizer runtime) — run in GitHub Actions instead.
 - AMF (`h264_amf`, `hevc_amf`, `av1_amf`) and AV1 hardware (`av1_nvenc`,
   `av1_qsv`) — no device/driver on this machine.
+- `hevc_nvenc`/`hevc_qsv` end-to-end HEVC export — probe passed, but the
+  benchmark/tests only exported H.264 with hardware encoders (not run).
 - Clean-VM installer test — no clean Windows VM available; manual
   checklist added to `docs/GUI_TEST_PLAN.md`.
 - Interactive desktop GUI walkthrough (13E bug fixes) — no interactive
