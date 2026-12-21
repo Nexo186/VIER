@@ -185,10 +185,11 @@ the documented standard-behavior decisions.
   target ships in MSYS2's compiler-rt; GCC's `libasan` is likewise absent).
   MSVC presets (`windows-msvc`, `windows-msvc-asan`) and UBSan/TSan presets
   exist; MSVC is not installed on this machine, so MSVC and sanitizer runs
-  happen only in the GitHub Actions CI workflow (MSVC and Linux
-  ASan/UBSan/TSan jobs; the Linux sanitizer jobs now also build with FFmpeg
-  enabled - see the CI results noted in `docs/AI_CONTRIBUTIONS.md`).
-  **Not run locally.**
+  happen only in the GitHub Actions CI workflow. **Not run locally.**
+- CI: GitHub Actions run `50875734203` on commit `6821825` passed all 7
+  jobs — Windows MSVC, Windows MSVC ASan, Linux GCC (Qt + FFmpeg), Linux
+  Clang (no FFmpeg), Linux ASan+UBSan (Qt + FFmpeg), Linux UBSan (Qt +
+  FFmpeg), Linux TSan (Qt + FFmpeg).
 - Hardening (local): three randomized threading stress tests (frame cache,
   prefetch ring with random clears, thread pool), a 600-input mutation
   harness for the project loader, and a crash-recovery test pass as part

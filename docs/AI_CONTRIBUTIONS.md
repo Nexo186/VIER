@@ -421,10 +421,22 @@ members. Fixed by renaming them to `resultTex`/`resultFbo` and
 (Windows MSVC, Windows MSVC ASan, Linux GCC Qt+FFmpeg, Linux Clang,
 Linux ASan+UBSan, Linux UBSan, Linux TSan). That run still had FFmpeg off
 in the sanitizer jobs. Run `50863168347` (`6e8798b`) enabled FFmpeg in
-the sanitizer jobs: Linux GCC, Linux Clang, ASan+UBSan, UBSan and TSan
-all succeeded; the two Windows MSVC jobs failed on the `C4458` warnings
-fixed in the follow-up commit, whose CI run result is recorded below in
-the Phase 13 final report / final CI status update.
+the sanitizer jobs: the 5 Linux jobs succeeded (Linux GCC, Linux Clang,
+ASan+UBSan, UBSan, TSan), while both Windows MSVC jobs failed on the
+`C4458` shadowing warnings in `gpu_compositor.cpp`. Run `50874520505`
+(`721febd`, after the C4458 rename) had the 5 Linux jobs succeed again
+and both Windows MSVC jobs fail on `C4100` unreferenced parameter
+`codec` in the non-FFmpeg branch of `planVideoEncoder`
+(`hardware_encoders.cpp`), fixed in `6821825` (plus guard of unused
+FFmpeg-only helpers in that file and `test_export_pipeline.cpp`).
+**Run `50875734203` (commit `6821825`) — all 7 jobs succeeded:**
+- Windows MSVC (headless): success (1m19s)
+- Windows MSVC ASan (headless): success (1m22s)
+- Linux GCC (Qt + FFmpeg): success (1m47s)
+- Linux Clang (headless): success (59s)
+- Linux ASan+UBSan (Qt + FFmpeg headless): success (2m31s)
+- Linux UBSan (Qt + FFmpeg headless): success (2m20s)
+- Linux TSan (Qt + FFmpeg headless): success (3m00s)
 
 **Not run / not verified:**
 - MSVC and sanitizer builds locally (MSVC not installed; MSYS2 has no
