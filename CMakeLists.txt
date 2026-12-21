@@ -1,4 +1,5 @@
 # Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+# Phase 13 changes (export pipeline test source, bench psapi link, ctest timeout): DeepSeek V4.1 Flash 1214 Free; reviewed by: not yet reviewed
 cmake_minimum_required(VERSION 3.24)
 project(VIER VERSION 0.1.0 LANGUAGES CXX)
 
@@ -194,6 +195,8 @@ add_library(vier_export
     export/src/exporter.cpp
     export/src/avi_writer.cpp
     export/src/presets.cpp
+    export/src/render_backend.cpp
+    export/src/hardware_encoders.cpp
 )
 add_library(vier::export ALIAS vier_export)
 target_include_directories(vier_export PUBLIC export/include)
@@ -299,6 +302,9 @@ option(VIER_BUILD_BENCH "Build the vier_bench benchmark executable" ON)
 if(VIER_BUILD_BENCH)
     add_executable(vier_bench bench/main.cpp)
     target_link_libraries(vier_bench PRIVATE vier_core vier_media vier_render vier_audio vier_export)
+    if(WIN32)
+        target_link_libraries(vier_bench PRIVATE psapi)
+    endif()
     vier_target_warnings(vier_bench)
 endif()
 
@@ -326,6 +332,7 @@ if(VIER_BUILD_TESTS)
         tests/test_render.cpp
         tests/test_audio.cpp
         tests/test_export.cpp
+        tests/test_export_pipeline.cpp
         tests/test_integration.cpp
         tests/test_stress.cpp
         tests/test_fuzz.cpp
@@ -334,7 +341,7 @@ if(VIER_BUILD_TESTS)
     target_include_directories(vier_tests PRIVATE tests)
     vier_target_warnings(vier_tests)
     add_test(NAME vier_all COMMAND vier_tests)
-    set_tests_properties(vier_all PROPERTIES TIMEOUT 120)
+    set_tests_properties(vier_all PROPERTIES TIMEOUT 600)
 
     # Qt widget tests (only when Qt Test is available).
     if(VIER_HAS_QT)

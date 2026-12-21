@@ -1,4 +1,5 @@
 // Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+// Phase 13 additions (youtube_1080p_hevc and youtube_1080p_av1 presets): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #include "vier/export/presets.hpp"
 
 namespace vier {
@@ -6,6 +7,8 @@ namespace vier {
 std::vector<ExportPreset> builtinPresets() {
     return {
         {"youtube_1080p", "YouTube 1080p", "mp4", "h264", "aac", 1920, 1080, Rational{30, 1}, 16000, 192, "H.264 + AAC, 16 Mbps"},
+        {"youtube_1080p_hevc", "YouTube 1080p HEVC", "mp4", "hevc", "aac", 1920, 1080, Rational{30, 1}, 12000, 192, "H.265/HEVC + AAC, 12 Mbps (hardware when available)"},
+        {"youtube_1080p_av1", "YouTube 1080p AV1", "mp4", "av1", "aac", 1920, 1080, Rational{30, 1}, 8000, 192, "AV1 + AAC, 8 Mbps (hardware when available)"},
         {"youtube_4k", "YouTube 4K", "mp4", "h264", "aac", 3840, 2160, Rational{30, 1}, 45000, 192, "H.264 + AAC, 45 Mbps"},
         {"vertical_9x16", "Social Vertical 9:16", "mp4", "h264", "aac", 1080, 1920, Rational{30, 1}, 12000, 128, "1080x1920 for Reels/Shorts/TikTok"},
         {"square_1x1", "Social Square 1:1", "mp4", "h264", "aac", 1080, 1080, Rational{30, 1}, 10000, 128, "1080x1080 square"},

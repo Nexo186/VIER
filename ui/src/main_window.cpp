@@ -1,4 +1,5 @@
 // Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+// Phase 13 export/preferences additions by DeepSeek V4.1 Flash 1214 Free; reviewed by: not yet reviewed
 #include "vier/ui/main_window.hpp"
 
 #include "vier/audio/mixer.hpp"
@@ -724,11 +725,23 @@ void MainWindow::startExport() {
     ExportDialog dlg(this);
     const Sequence* seq = project_.activeSequence();
     dlg.setSequenceInfo(seq ? seq->name : "", seq && seq->inPoint && seq->outPoint);
+    {
+        auto it = project_.preferences.find("export_force_cpu");
+        bool prefForce = it != project_.preferences.end() &&
+                         (it->second == "1" || it->second == "true" || it->second == "on" || it->second == "yes");
+        dlg.setForceCpuDefault(prefForce);
+    }
     if (dlg.exec() != QDialog::Accepted) return;
-    ExportJob job;
-    job.id = ("export-" + QString::number(QDateTime::currentMSecsSinceEpoch())).toStdString();
-    job.outputPath = dlg.outputPath().toStdString();
-    job.presetId = dlg.presetId().toStdString();
+    ExportJob job = dlg.buildJob();
+    if (seq) {
+        if (dlg.useRange() && seq->inPoint && seq->outPoint) {
+            job.rangeStartUs = seq->inPoint;
+            job.rangeEndUs = seq->outPoint;
+        } else {
+            job.rangeStartUs = 0;
+            job.rangeEndUs = seq->durationUs();
+        }
+    }
     if (job.outputPath.empty()) {
         QMessageBox::warning(this, tr("Export"), tr("Choose an output file first."));
         return;

@@ -1,4 +1,5 @@
 // Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+// Phase 13 additions (pipelined submit/collect, pooled resources): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #pragma once
 #include "vier/core/project.hpp"
 #include "vier/media/media.hpp"
@@ -66,6 +67,21 @@ public:
     // GL is unavailable.
     Frame render(const Project& project, const Sequence& sequence, Us timeUs,
                  const FrameProvider& provider, int outW = 0, int outH = 0);
+
+    // Pipelined rendering for export: composites into the persistent FBO
+    // pool and starts an asynchronous GPU->CPU readback through a
+    // triple-buffered pixel buffer object ring. Frames are returned strictly
+    // in submission order by collectPipelined() (CPU-fallback frames are
+    // queued as ready frames and returned in the same order). Call
+    // beginPipelined() before a stream, collect after each submit, and
+    // endPipelined() after the last collect.
+    void beginPipelined();
+    void submitPipelined(const Project& project, const Sequence& sequence, Us timeUs,
+                         const FrameProvider& provider, int outW, int outH);
+    void submitLayersPipelined(const std::vector<GpuLayer>& layers, int outW, int outH);
+    bool collectPipelined(Frame& out); // true when `out` was filled
+    int pendingPipelined() const;
+    void endPipelined();
 
 private:
     struct Impl;

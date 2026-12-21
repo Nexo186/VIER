@@ -227,3 +227,192 @@ available. The CI workflow is written but was not executed in this session.
 `AI-Model: SubQ Savant 1.4 Free` / `AI-Assisted: yes` trailers).
 
 **Human review status:** not yet reviewed.
+
+## 2026-12-21 — DeepSeek V4.1 Flash 1214 Free (provider: opencode), role: senior C++ engineer agent
+
+**Task:** Implement Phase 13 of VIER on Windows (13A CI fixes, 13B GPU
+compositing in export, 13C hardware encoder selection, 13D multithreaded
+export pipeline, 13E GUI fixes/preferences + installer). Local development
+Windows-only; Linux/sanitizer checks in GitHub Actions.
+
+**Files changed:** `.github/workflows/ci.yml`, `CMakeLists.txt`,
+`bench/main.cpp`, `docs/PERFORMANCE.md`, `docs/GUI_TEST_PLAN.md`,
+`export/include/vier/export/exporter.hpp`, `export/src/exporter.cpp`,
+`export/src/presets.cpp`, `export/src/ffmpeg_encoder.cpp`,
+`export/include/vier/export/hardware_encoders.hpp` (new),
+`export/src/hardware_encoders.cpp` (new), `export/src/render_backend.hpp`
+(new), `export/src/render_backend.cpp` (new),
+`render/include/vier/render/gpu_compositor.hpp`,
+`render/src/gl_context.hpp`, `render/src/gpu_compositor.cpp`,
+`tests/harness.hpp`, `tests/test_gui.cpp`, `tests/test_export_pipeline.cpp`
+(new), `ui/include/vier/ui/dialogs.hpp`, `ui/src/dialogs.cpp`,
+`ui/src/main_window.cpp`, `README.md`, this log.
+
+**13A — CI fixes:**
+- MSVC fixes: `_CRT_SECURE_NO_WARNINGS` / `/utf-8` / parameter shadowing
+  (`e76c748`), a portable GL header shim for MSVC without
+  `<GL/glext.h>` (`ba746c6`), WGL extension tokens gated on
+  `__has_include` (`86f2433`), and removal of a shadowing local in
+  `avi_writer.cpp` (MSVC C4458, `346e8bd`).
+- `.github/workflows/ci.yml`: the Linux ASan/UBSan/TSan jobs now install
+  FFmpeg dev packages and configure `-DVIER_USE_FFMPEG=ON`, so the
+  export-pipeline tests run under sanitizers; `windows-msvc`,
+  `windows-msvc-asan` and `linux-clang` keep FFmpeg off for the
+  no-FFmpeg path. `vier_all` ctest timeout raised 120 s -> 600 s for
+  sanitizer runs (existing integration test encodes a 1080p MP4).
+
+**13B — GPU compositing in export:**
+- `render/src/gpu_compositor.cpp` / `gpu_compositor.hpp`: persistent
+  texture/FBO pool (`ensurePool`), 3-slot PBO ring (`glMapBufferRange` /
+  `glUnmapBuffer` added to the loader), pipelined API
+  (`beginPipelined` / `submitLayersPipelined` / `submitPipelined` /
+  `collectPipelined` / `pendingPipelined` / `endPipelined`) preserving
+  FIFO order including CPU-fallback frames, and an output-FBO hazard fix
+  (blend the final composite into `outTex[slot]` before starting the
+  readback from `outFbo[slot]`).
+- `export/src/render_backend.{hpp,cpp}`: `ExportRenderer` wrapping
+  `GpuCompositor` with CPU fallback, logging the backend
+  (`gpu (<renderer>, <version>)`, `cpu (forced by export options)`,
+  `cpu (forced by project preference export_force_cpu)`,
+  `cpu (GPU compositor unavailable: ...)`). Wired into `ExportService`
+  and `exportWithFfmpeg`; `ExportJob::forceCpuCompositor` and the
+  `export_force_cpu` project preference select the CPU path.
+- Golden test compares a full export with GPU compositing against the CPU
+  compositor across blend/mask/transform/effects/title/transition/subtitle
+  (skips cleanly without an OpenGL 4.5 context).
+
+**13C — Hardware encoder selection:**
+- `export/include/vier/export/hardware_encoders.hpp`,
+  `export/src/hardware_encoders.cpp`: lazy per-encoder cache for nine
+  FFmpeg encoders (H.264/HEVC/AV1 x NVENC/QSV/AMF); probe opens the
+  encoder and encodes test frames. `planVideoEncoder(codec, userChoice)`
+  maps non-hardware codecs to software encoders, supports `auto`,
+  `software`, and explicit names, prefers NVENC -> QSV -> AMF, keeps the
+  remaining hardware encoders as lazy fallback candidates, and returns a
+  warning when a requested encoder is unavailable or for another codec.
+  Test seams: injected probe failure, injected mid-job failure, cache
+  reset.
+- `export/src/ffmpeg_encoder.cpp`: opens the selected encoder, applies
+  rate control (`auto` -> VBR for hardware, CQ for software; explicit
+  `vbr`/`cbr`/`cq`, bitrate and quality overrides), retries the next
+  candidate on a mid-job failure with a warning, and prefers
+  `AV_PIX_FMT_RGBA` for NVENC/AMF so RGBA frames bypass CPU swscale.
+- `export/src/presets.cpp`: added `youtube_1080p_hevc` and
+  `youtube_1080p_av1` presets.
+- GUI: Export dialog lists probed encoders (available `name (VENDOR)` or
+  "none (software encoding will be used)"), offers Auto / Software only /
+  matching hardware encoders for the selected preset's codec, plus rate
+  control, bitrate and quality overrides; the list refreshes on preset
+  change and preserves a still-valid selection.
+
+**13D — Multithreaded export pipeline:**
+- `export/src/ffmpeg_encoder.cpp`: render thread (pipelined
+  `ExportRenderer`, up to 3 pending frames) -> bounded render queue ->
+  video encode thread (own `SwsContext`) -> bounded packet queue (24) ->
+  mux thread (`av_interleaved_write_frame`), plus a parallel audio
+  mix+encode thread (`Mixer::renderRange` in its own thread, own
+  `SwrContext`, queue 64). Bounded queues poll pause/cancel/abort every
+  5 ms. Partial output is removed on cancel/failure; retries share one
+  `ExportRenderer`. Thread joins are guarded by `joinable()` (fixes
+  `std::terminate` for audio-only jobs).
+- `export/include/vier/export/exporter.hpp`,
+  `export/src/exporter.cpp`: `ExportControl::resetErrorForRetry()` so a
+  failed hardware encoder does not abort the next candidate;
+  `ExportQueue::shutdown()` cancels paused running jobs before joining.
+- `bench/main.cpp`: `--export-seconds`, `--encoder`, `--rate-control`,
+  `--force-cpu`; markdown metric table with elapsed, frames, export fps,
+  real-time speed, encoder, compositor, duration, CPU usage, peak working
+  set and NVML GPU utilization.
+
+**13E — GUI:**
+- `ui/include/vier/ui/dialogs.hpp`, `ui/src/dialogs.cpp`: Export dialog
+  options with object names and accessors, `buildJob()` packing encoder,
+  rate control, bitrate, quality and force-CPU; Export button now calls
+  `accept()` and emits `exportRequested` (previously the dialog never
+  proceeded in `startExport`). Preferences gains "Use CPU compositor for
+  exports (disable GPU)" writing `export_force_cpu`.
+- `ui/src/main_window.cpp`: `startExport()` uses `dlg.buildJob()`, applies
+  the explicit in/out range (or 0..sequence duration), and seeds the
+  preset dialog from `export_force_cpu`.
+- Manual bug-fix walkthrough of `docs/GUI_TEST_PLAN.md`: **not run** (no
+  interactive desktop session); awaiting user-reported failures. The new
+  controls are covered by QTest widget tests.
+
+**Tests (local, Windows MSYS2 UCRT64 GCC 15.2, Qt 6.10, FFmpeg 8, Release):**
+- `vier_tests`: **63 passed, 0 failed, 0 skipped, 1699 checks** (includes
+  16 new cases in `tests/test_export_pipeline.cpp`: CPU pipelined order /
+  force-CPU, GPU-vs-CPU golden export, full 9-encoder probe structure,
+  lazy plan/software/auto selection, unavailable/cross-codec/bogus
+  warnings, probe failure injection + recovery, small software export
+  incl. project `export_force_cpu` path, mid-job software failure partial
+  removal, mid-job hardware failure fallback `h264_nvenc -> h264_qsv`,
+  rate control cq/cbr/vbr, cancel partial removal, pause/resume, injected
+  delay + randomized cancel stress, queue cancel/shutdown of a paused job).
+  Hardware-specific cases would report `skipped (reason)` without a
+  device; on this machine they ran.
+- `vier_gui_tests` (Qt Test, offscreen): 6 passed (4 existing + new
+  `exportDialogPacksOptions`, `preferencesExportForceCpu`).
+- Encoder availability on this machine: **4 of 9** available —
+  `h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `hevc_qsv`; unavailable:
+  `av1_nvenc`, `av1_qsv`, `h264_amf`, `hevc_amf`, `av1_amf`.
+  AMF and AV1 hardware encoders: **not run** (no device/driver here).
+- Full probe of all 9 encoders takes ~2.3 s (GUI, once per process); lazy
+  auto probe for H.264 selects `h264_nvenc` in 167 ms.
+- Performance (`vier_bench`, 1920x1080 30 fps, 3 layers, `youtube_1080p`,
+  Quadro P1000, 12 logical cores):
+  - Before Phase 13: 12.06 s per 1 s of video (CPU compositor + libx264).
+  - 10 s export, auto encoder + GPU compositor: **7.359 s, 300 frames,
+    40.77 fps, 1.36x real time**, `h264_nvenc`, 2.20 cores, 351.8 MB peak
+    working set, 37.6% GPU util (68 samples). Earlier repeat: 6.610 s,
+    45.38 fps, 1.51x real time. Target (1080p30 with 3 layers) met.
+  - 1 s export: 0.838 s, 30 frames, 35.78 fps, 1.19x real time.
+  - 5 s export with `--encoder software` (libx264 + GPU compositor):
+    3.968 s, 37.81 fps, 1.26x real time, 4.56 cores, 758.8 MB peak.
+  - 1 s export with `--force-cpu`: 13.408 s, 30 frames, 2.24 fps, 0.07x
+    real time (CPU compositor is the bottleneck).
+  - Compositor-only: CPU 414.67 ms/frame (2.4 fps), GPU 22.49 ms/frame
+    (44.5 fps); scrub p95 23.75 ms GPU vs 427.08 ms CPU.
+- Clang 21 `-Wshadow` full build (FFmpeg on, headless, Release): builds
+  with no new warnings (only pre-existing `text_freetype.cpp` unused
+  function unnoticed by the normal build; the earlier `probeOneCached`
+  non-FFmpeg compile error was fixed); its test binary passes 63 cases /
+  1682 checks.
+- Additional build matrix checks on this machine: headless MSYS2 GCC
+  Debug with FFmpeg on: 63 passed / 1699 checks; headless MSYS2 GCC
+  Release with FFmpeg off: 49 passed, 0 failed, 14 skipped (FFmpeg
+  pipeline cases, reason "FFmpeg support not compiled in"), 1479 checks.
+- Installer rebuild (2026-12-21): `cpack -G ZIP` produced
+  `vier-0.1.0-Windows-AMD64.zip` (89,645,926 bytes) and `cpack -G NSIS`
+  produced `vier-0.1.0-Windows-AMD64.exe` (66,082,709 bytes), both in
+  `build/win-full/`; staged `vier.exe`/`vier_gui.exe` hashes match the
+  fresh build. Silent install to a temp dir: `vier.exe version` printed
+  `VIER 0.1.0` (exit 0) with a Windows-only PATH; installed
+  `vier_gui.exe` with `VIER_SMOKE=1` exited 0 using the default
+  `qwindows` platform. Forcing `QT_QPA_PLATFORM=offscreen` on the
+  installed copy fails because the package deploys only the `qwindows`
+  platform plugin (not `qoffscreen`); offscreen runs apply to the build
+  tree. Clean-VM test still **not run**.
+
+**Installer note:** the ZIP grew from the earlier 28 MB entry because it
+now includes the deployed Qt runtime and full FFmpeg DLL set (141 entries).
+
+**CI:** run `50860049220` (commit `346e8bd`) — all 7 jobs succeeded
+(Windows MSVC, Windows MSVC ASan, Linux GCC Qt+FFmpeg, Linux Clang,
+Linux ASan+UBSan, Linux UBSan, Linux TSan). That run still had FFmpeg off
+in the sanitizer jobs; the Phase 13 commit enables FFmpeg there, and its
+run result is recorded in the final Phase 13 report.
+
+**Not run / not verified:**
+- MSVC and sanitizer builds locally (MSVC not installed; MSYS2 has no
+  sanitizer runtime) — run in GitHub Actions instead.
+- AMF (`h264_amf`, `hevc_amf`, `av1_amf`) and AV1 hardware (`av1_nvenc`,
+  `av1_qsv`) — no device/driver on this machine.
+- Clean-VM installer test — no clean Windows VM available; manual
+  checklist added to `docs/GUI_TEST_PLAN.md`.
+- Interactive desktop GUI walkthrough (13E bug fixes) — no interactive
+  desktop session; pending user-reported failures.
+
+**Commits:** see the Phase 13 commits on `main` (every commit carries
+`AI-Model: DeepSeek V4.1 Flash 1214 Free` / `AI-Assisted: yes` trailers).
+
+**Human review status:** not yet reviewed.

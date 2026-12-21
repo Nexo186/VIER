@@ -1,4 +1,5 @@
 // Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+// Phase 13 export options added with DeepSeek V4.1 Flash 1214 Free; reviewed by: not yet reviewed
 #pragma once
 #include "vier/export/exporter.hpp"
 
@@ -22,13 +23,28 @@ public:
     explicit ExportDialog(QWidget* parent = nullptr);
     void setQueue(ExportQueue* queue) { queue_ = queue; }
     void setSequenceInfo(const std::string& sequenceName, bool hasInOut);
+    void setForceCpuDefault(bool forceCpu);
     QString outputPath() const;
     QString presetId() const;
     bool useRange() const;
+    // Phase 13 export options.
+    QString encoder() const;
+    QString rateControl() const;
+    int bitrateKbps() const;
+    int quality() const;
+    bool forceCpuCompositor() const;
+    ExportJob buildJob() const;
 signals:
     void exportRequested(const ExportJob& job);
 private:
+    void refreshEncoderChoices();
     QComboBox* presetCombo_ = nullptr;
+    QComboBox* encoderCombo_ = nullptr;
+    QComboBox* rateControlCombo_ = nullptr;
+    QSpinBox* bitrateSpin_ = nullptr;
+    QSpinBox* qualitySpin_ = nullptr;
+    QCheckBox* forceCpuCheck_ = nullptr;
+    QLabel* detectedLabel_ = nullptr;
     QLineEdit* outputEdit_ = nullptr;
     QCheckBox* rangeCheck_ = nullptr;
     QLabel* statusLabel_ = nullptr;
@@ -45,9 +61,11 @@ public:
     int snapThresholdUs() const;
     double previewScale() const;
     std::size_t cacheSizeMB() const;
+    bool exportForceCpu() const;
 private:
     Project* project_ = nullptr;
     QCheckBox* snapCheck_ = nullptr;
+    QCheckBox* forceCpuCheck_ = nullptr;
     ::QSpinBox* snapSpin_ = nullptr;
     ::QDoubleSpinBox* scaleSpin_ = nullptr;
     ::QSpinBox* cacheSpin_ = nullptr;

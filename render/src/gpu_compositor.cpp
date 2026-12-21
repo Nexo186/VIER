@@ -1,4 +1,5 @@
 // Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+// Phase 13 additions (persistent texture/FBO pool, 3-slot PBO ring, pipelined API, output-FBO hazard ring): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #include "vier/render/gpu_compositor.hpp"
 
 #include "vier/render/compositor.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -450,18 +452,100 @@ struct GpuCompositor::Impl {
     GLuint vao = 0, vbo = 0;
     Program layerProg, postProg, blendProg, transitionProg;
 
+    // Persistent render targets + pixel-buffer-object readback ring. Once the
+    // output size is stable the compositor performs no per-frame GL object
+    // allocation (textures/FBOs/PBOs are created once and reused).
+    static constexpr int kReadRing = 3;
+    int poolW = 0, poolH = 0;
+    Tex canvasTex, scratchTex, layerATex, layerBTex, srcTex;
+    GLuint canvasFbo = 0, scratchFbo = 0, layerAFbo = 0, layerBFbo = 0;
+    int srcW = 0, srcH = 0;
+    // Triple-buffered readback targets: the final composite is copied into
+    // outTex[slot] before glReadPixels from outFbo[slot], so the next frame can
+    // overwrite the working canvas without waiting on the previous readback.
+    Tex zeroTex, outTex[kReadRing];
+    GLuint outFbo[kReadRing] = {0, 0, 0};
+    GLuint pbos[kReadRing] = {0, 0, 0};
+    std::size_t pboBytes[kReadRing] = {0, 0, 0};
+    bool pboBusy[kReadRing] = {false, false, false};
+    int nextReadSlot = 0;
+    bool ctxCurrent = false;
+    std::vector<std::uint8_t> flipBuf; // reused flip staging buffer
+    std::vector<float> pointsBuf;      // reused polygon-mask uniform staging
+    struct PendingFrame {
+        bool gpu = false;
+        int slot = -1;
+        int w = 0, h = 0;
+        Frame frame; // ready frame (CPU fallback or completed readback)
+    };
+    std::deque<PendingFrame> pending;
+
     ~Impl() {
         if (!ctx || !ready) return;
         if (!ctx->makeCurrent()) return;
         auto& gl = api();
         for (Program* p : {&layerProg, &postProg, &blendProg, &transitionProg})
             if (p->id) gl.glDeleteProgram(p->id);
+        destroyPool();
         if (vbo) gl.glDeleteBuffers(1, &vbo);
         if (vao) gl.glDeleteVertexArrays(1, &vao);
         ctx->doneCurrent();
     }
 
     gl::Api& api() { return ctx->api; }
+
+    void destroyPool() {
+        if (!ctx || !ctx->api.glDeleteFramebuffers) return;
+        auto& gl = api();
+        destroyFbo(canvasFbo); destroyFbo(scratchFbo); destroyFbo(layerAFbo); destroyFbo(layerBFbo);
+        destroyTex(canvasTex); destroyTex(scratchTex); destroyTex(layerATex); destroyTex(layerBTex);
+        destroyTex(srcTex);
+        destroyTex(zeroTex);
+        for (int i = 0; i < kReadRing; ++i) {
+            destroyFbo(outFbo[i]);
+            destroyTex(outTex[i]);
+            if (pbos[i]) gl.glDeleteBuffers(1, &pbos[i]);
+            pbos[i] = 0; pboBytes[i] = 0; pboBusy[i] = false;
+        }
+        poolW = poolH = 0;
+        srcW = srcH = 0;
+    }
+
+    bool ensurePool(int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (poolW == w && poolH == h && canvasFbo && scratchFbo && layerAFbo && layerBFbo && pbos[0]) return true;
+        destroyPool();
+        canvasTex = makeTexture(w, h, nullptr);
+        scratchTex = makeTexture(w, h, nullptr);
+        layerATex = makeTexture(w, h, nullptr);
+        layerBTex = makeTexture(w, h, nullptr);
+        canvasFbo = makeFbo(canvasTex);
+        scratchFbo = makeFbo(scratchTex);
+        layerAFbo = makeFbo(layerATex);
+        layerBFbo = makeFbo(layerBTex);
+        srcTex = makeTexture(1, 1, nullptr);
+        srcW = srcH = 1;
+        Frame transparent = Frame::solid(1, 1, 0, 0, 0, 0);
+        zeroTex = makeTexture(1, 1, &transparent);
+        auto& gl = api();
+        const std::size_t bytes = static_cast<std::size_t>(w) * h * 4;
+        for (int i = 0; i < kReadRing; ++i) {
+            gl.glGenBuffers(1, &pbos[i]);
+            gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, pbos[i]);
+            gl.glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_STREAM_READ);
+            pboBytes[i] = bytes;
+            pboBusy[i] = false;
+            outTex[i] = makeTexture(w, h, nullptr);
+            outFbo[i] = makeFbo(outTex[i]);
+        }
+        gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        poolW = w;
+        poolH = h;
+        nextReadSlot = 0;
+        bool ringOk = zeroTex.id != 0;
+        for (int i = 0; i < kReadRing; ++i) ringOk = ringOk && outFbo[i] != 0;
+        return canvasFbo && scratchFbo && layerAFbo && layerBFbo && pbos[0] && pbos[1] && pbos[2] && ringOk;
+    }
 
     GLuint compile(GLenum type, const char* src) {
         auto& gl = api();
@@ -578,13 +662,217 @@ struct GpuCompositor::Impl {
     void updateTex(Tex& t, const Frame& f) {
         // Texture rows are GL-bottom-up for FBO outputs; re-upload a CPU
         // (top-down) frame flipped so the texture keeps that orientation.
-        std::vector<std::uint8_t> flipped(f.rgba.size());
         const std::size_t row = static_cast<std::size_t>(f.width) * 4;
+        flipBuf.resize(f.rgba.size());
         for (int y = 0; y < f.height; ++y)
-            std::memcpy(flipped.data() + static_cast<std::size_t>(y) * row,
+            std::memcpy(flipBuf.data() + static_cast<std::size_t>(y) * row,
                         f.rgba.data() + static_cast<std::size_t>(f.height - 1 - y) * row, row);
         glBindTexture(GL_TEXTURE_2D, t.id);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.w, t.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
+        if (t.w == f.width && t.h == f.height) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f.width, f.height, GL_RGBA, GL_UNSIGNED_BYTE, flipBuf.data());
+        } else {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, flipBuf.data());
+            t.w = f.width;
+            t.h = f.height;
+        }
+    }
+
+    // Uploads a source frame into the persistent source texture (no
+    // allocation when the size is unchanged).
+    void uploadSource(const Frame& f) {
+        glBindTexture(GL_TEXTURE_2D, srcTex.id);
+        if (f.width != srcW || f.height != srcH) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+            srcTex.w = srcW = f.width;
+            srcTex.h = srcH = f.height;
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f.width, f.height, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+        }
+    }
+
+    // Starts an asynchronous GPU->PBO readback of `fbo` (w x h RGBA8) into a
+    // pooled pixel buffer object. The PBO stays busy until finishReadback().
+    void startReadback(GLuint fbo, int w, int h, int slot) {
+        auto& gl = api();
+        const std::size_t bytes = static_cast<std::size_t>(w) * h * 4;
+        gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, pbos[slot]);
+        // Re-specifying the buffer (orphaning) lets the driver hand out fresh
+        // storage instead of waiting for previous reads of this PBO to finish.
+        gl.glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_STREAM_READ);
+        pboBytes[slot] = bytes;
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, reinterpret_cast<void*>(0));
+        gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        pboBusy[slot] = true;
+    }
+
+    // Maps a completed PBO readback and copies it (row-flipped, top-down)
+    // into `out`, reusing out's pixel storage when the size matches.
+    bool finishReadback(int slot, int w, int h, Frame& out) {
+        auto& gl = api();
+        if (slot < 0 || slot >= kReadRing || pbos[slot] == 0) return false;
+        const std::size_t bytes = static_cast<std::size_t>(w) * h * 4;
+        gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, pbos[slot]);
+        void* ptr = gl.glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes), GL_MAP_READ_BIT);
+        if (!ptr) {
+            gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            pboBusy[slot] = false;
+            return false;
+        }
+        out.width = w;
+        out.height = h;
+        if (out.rgba.size() != bytes) out.rgba.resize(bytes);
+        const auto* src = static_cast<const std::uint8_t*>(ptr);
+        const std::size_t row = static_cast<std::size_t>(w) * 4;
+        for (int y = 0; y < h; ++y)
+            std::memcpy(out.rgba.data() + static_cast<std::size_t>(y) * row,
+                        src + static_cast<std::size_t>(h - 1 - y) * row, row);
+        gl.glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        pboBusy[slot] = false;
+        return true;
+    }
+
+    int acquireReadSlot() {
+        for (int tries = 0; tries <= kReadRing; ++tries) {
+            for (int i = 0; i < kReadRing; ++i) {
+                int s = (nextReadSlot + i) % kReadRing;
+                if (!pboBusy[s]) {
+                    nextReadSlot = (s + 1) % kReadRing;
+                    return s;
+                }
+            }
+            // All PBO slots are in flight: complete the oldest queued GPU
+            // readback into its pending frame to free its slot.
+            if (!completeOldestPending()) break;
+        }
+        return 0;
+    }
+
+    bool completeOldestPending() {
+        for (auto& p : pending) {
+            if (p.gpu && p.slot >= 0) {
+                Frame tmp;
+                bool ok = finishReadback(p.slot, p.w, p.h, tmp);
+                p.gpu = false;
+                p.slot = -1;
+                if (ok) p.frame = std::move(tmp);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Synchronous readback through the pooled PBO ring.
+    Frame readFbo(GLuint fbo, int w, int h) {
+        Frame out;
+        if (!ensurePool(w, h)) return out;
+        int slot = acquireReadSlot();
+        startReadback(fbo, w, h, slot);
+        finishReadback(slot, w, h, out);
+        return out;
+    }
+
+    // Renders layers into the pooled targets; returns the texture/FBO that
+    // holds the final composite (one of canvasTex/scratchTex and its FBO).
+    void renderLayersToFbo(const std::vector<GpuLayer>& layers, int outW, int outH,
+                           Tex*& outTex, GLuint& outFbo) {
+        Tex* cur = &canvasTex;
+        Tex* other = &scratchTex;
+        GLuint curFbo = canvasFbo;
+        GLuint otherFbo = scratchFbo;
+        bindTarget(canvasFbo, outW, outH);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        for (const auto& layer : layers) {
+            if (layer.frame.empty()) continue;
+            uploadSource(layer.frame);
+            // 1. transform
+            runLayerPass(srcTex, layerATex, layerAFbo, layer, false, 1.0);
+            Tex lcur = layerATex;
+            Tex lother = layerBTex;
+            GLuint lcurFbo = layerAFbo;
+            GLuint lotherFbo = layerBFbo;
+            auto lswap = [&] {
+                std::swap(lcur, lother);
+                std::swap(lcurFbo, lotherFbo);
+            };
+            // 2. effects in order (grade/ported on GPU, others CPU interop)
+            for (const auto& fx : layer.effects) {
+                if (!fx.enabled) continue;
+                if (fx.type == "color_grade") {
+                    runGrade(lcur, lother, lotherFbo, gradeFromEffect(fx, layer.localUs));
+                    lswap();
+                } else if (portedEffect(fx.type)) {
+                    runEffect(lcur, lother, lotherFbo, fx, layer.localUs);
+                    lswap();
+                } else {
+                    Frame f = readFbo(lcurFbo, outW, outH);
+                    applyEffects(f, {fx}, layer.localUs);
+                    updateTex(lcur, f);
+                }
+            }
+            if (layer.hasGrade) {
+                runGrade(lcur, lother, lotherFbo, layer.grade);
+                lswap();
+            }
+            // 3. mask + fade envelope
+            runLayerPass(lcur, lother, lotherFbo, layer, true, layer.opacity);
+            lswap();
+            // 4. blend into the canvas (ping-pong)
+            runBlend(*cur, lcur, *other, otherFbo, layer.blend, 1.0);
+            std::swap(cur, other);
+            std::swap(curFbo, otherFbo);
+        }
+        outTex = cur;
+        outFbo = curFbo;
+    }
+
+    bool needsCpuFallback(const Sequence& sequence, Us timeUs) const {
+        for (const auto& tr : sequence.transitions)
+            if (timeUs >= tr.startUs && timeUs < tr.startUs + tr.durationUs) return true;
+        for (const auto& track : sequence.tracks) {
+            if (track.kind == TrackKind::Subtitle && !track.hidden && !track.locked &&
+                sequence.clipAt(track.id, timeUs))
+                return true;
+            if (track.kind != TrackKind::Video) continue;
+            if (const Clip* clip = sequence.clipAt(track.id, timeUs)) {
+                if (!clip->nestedSequenceId.empty()) return true;
+                if (clip->mask.points.size() > 64) return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<GpuLayer> buildLayers(const Project& project, const Sequence& sequence, Us timeUs,
+                                      const FrameProvider& provider, int outW, int outH) {
+        bool anyVideoSolo = false;
+        for (const auto& t : sequence.tracks)
+            if (t.kind == TrackKind::Video && t.solo && !t.locked) anyVideoSolo = true;
+        std::vector<GpuLayer> layers;
+        for (const auto& track : sequence.tracks) {
+            if (track.kind != TrackKind::Video || track.hidden || track.locked) continue;
+            if (anyVideoSolo && !track.solo) continue;
+            const Clip* clip = sequence.clipAt(track.id, timeUs);
+            if (!clip) continue;
+            Us localUs = timeUs - clip->startUs;
+            Frame source;
+            if (const MediaAsset* asset = project.findAsset(clip->assetId))
+                if (auto f = provider(*asset, clip->sourceTimeAt(timeUs), outW, outH)) source = std::move(*f);
+            if (source.empty()) source = Frame::solid(outW, outH, 0, 0, 0, 0);
+            GpuLayer layer;
+            layer.frame = std::move(source);
+            layer.transform = clipTransform(*clip, localUs);
+            layer.mask = clip->mask;
+            layer.localUs = localUs;
+            layer.blend = clip->blend;
+            layer.opacity = clip->param("opacity", localUs, clip->opacity) * clip->envelopeAt(timeUs);
+            for (const auto& fx : clip->effects) layer.effects.push_back(fx);
+            for (const auto& fx : track.effects) layer.effects.push_back(fx);
+            layers.push_back(std::move(layer));
+        }
+        return layers;
     }
 
     void runLayerPass(const Tex& src, const Tex& dst, GLuint fbo, const GpuLayer& layer,
@@ -623,13 +911,13 @@ struct GpuCompositor::Impl {
         int np = std::min<int>(64, static_cast<int>(mask.points.size()));
         gl.glUniform1i(u(p, "uMaskPointCount"), shape == 3 ? np : 0);
         if (shape == 3 && np > 0) {
-            std::vector<float> pts;
-            pts.reserve(static_cast<std::size_t>(np) * 2);
+            pointsBuf.clear();
+            pointsBuf.reserve(static_cast<std::size_t>(np) * 2);
             for (int i = 0; i < np; ++i) {
-                pts.push_back(static_cast<float>(mask.points[static_cast<std::size_t>(i)].first));
-                pts.push_back(static_cast<float>(mask.points[static_cast<std::size_t>(i)].second));
+                pointsBuf.push_back(static_cast<float>(mask.points[static_cast<std::size_t>(i)].first));
+                pointsBuf.push_back(static_cast<float>(mask.points[static_cast<std::size_t>(i)].second));
             }
-            gl.glUniform2fv(u(p, "uMaskPoints"), np, pts.data());
+            gl.glUniform2fv(u(p, "uMaskPoints"), np, pointsBuf.data());
         }
         drawQuad(p);
     }
@@ -719,7 +1007,9 @@ struct GpuCompositor::Impl {
 };
 
 #else // !VIER_HAS_GL
-struct GpuCompositor::Impl {};
+struct GpuCompositor::Impl {
+    std::deque<Frame> pending;
+};
 #endif
 
 GpuCompositor::GpuCompositor() : impl_(std::make_unique<Impl>()) {}
@@ -792,77 +1082,14 @@ Frame GpuCompositor::composite(const std::vector<GpuLayer>& layers, int outW, in
         return canvas;
     }
     im.ctx->makeCurrent();
-    Frame result;
-    Tex canvasTex = im.makeTexture(outW, outH, nullptr);
-    Tex scratchTex = im.makeTexture(outW, outH, nullptr);
-    GLuint canvasFbo = im.makeFbo(canvasTex);
-    GLuint scratchFbo = im.makeFbo(scratchTex);
-    if (!canvasFbo || !scratchFbo) {
-        im.destroyFbo(canvasFbo);
-        im.destroyFbo(scratchFbo);
-        im.destroyTex(canvasTex);
-        im.destroyTex(scratchTex);
+    if (!im.ensurePool(outW, outH)) {
         im.ctx->doneCurrent();
         return Frame::solid(outW, outH, 0, 0, 0, 0);
     }
-    im.bindTarget(canvasFbo, outW, outH);
-    glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    for (const auto& layer : layers) {
-        if (layer.frame.empty()) continue;
-        Tex srcTex = im.makeTexture(layer.frame.width, layer.frame.height, &layer.frame);
-        Tex a = im.makeTexture(outW, outH, nullptr);
-        Tex b = im.makeTexture(outW, outH, nullptr);
-        GLuint aFbo = im.makeFbo(a);
-        GLuint bFbo = im.makeFbo(b);
-        if (!aFbo || !bFbo) {
-            im.destroyFbo(aFbo); im.destroyFbo(bFbo);
-            im.destroyTex(srcTex); im.destroyTex(a); im.destroyTex(b);
-            continue;
-        }
-        // 1. transform
-        im.runLayerPass(srcTex, a, aFbo, layer, false, 1.0);
-        Tex cur = a, other = b;
-        GLuint curFbo = aFbo, otherFbo = bFbo;
-        auto swap = [&] { std::swap(cur, other); std::swap(curFbo, otherFbo); };
-        // 2. effects in order (grade/ported on GPU, others CPU readback)
-        for (const auto& fx : layer.effects) {
-            if (!fx.enabled) continue;
-            if (fx.type == "color_grade") {
-                im.runGrade(cur, other, otherFbo, gradeFromEffect(fx, layer.localUs));
-                swap();
-            } else if (portedEffect(fx.type)) {
-                im.runEffect(cur, other, otherFbo, fx, layer.localUs);
-                swap();
-            } else {
-                Frame f = im.readTex(cur);
-                applyEffects(f, {fx}, layer.localUs);
-                im.updateTex(cur, f);
-            }
-        }
-        if (layer.hasGrade) {
-            im.runGrade(cur, other, otherFbo, layer.grade);
-            swap();
-        }
-        // 3. mask + fade envelope
-        im.runLayerPass(cur, other, otherFbo, layer, true, layer.opacity);
-        swap();
-        // 4. blend into the canvas (ping-pong)
-        im.runBlend(canvasTex, cur, scratchTex, scratchFbo, layer.blend, 1.0);
-        std::swap(canvasTex, scratchTex);
-        std::swap(canvasFbo, scratchFbo);
-        im.destroyTex(srcTex);
-        im.destroyTex(a);
-        im.destroyTex(b);
-        im.destroyFbo(aFbo);
-        im.destroyFbo(bFbo);
-    }
-    result = im.readTex(canvasTex);
-    im.destroyFbo(canvasFbo);
-    im.destroyFbo(scratchFbo);
-    im.destroyTex(canvasTex);
-    im.destroyTex(scratchTex);
+    Tex* resTex = nullptr;
+    GLuint resFbo = 0;
+    im.renderLayersToFbo(layers, outW, outH, resTex, resFbo);
+    Frame result = im.readFbo(resFbo, outW, outH);
     im.ctx->doneCurrent();
     return result;
 }
@@ -931,47 +1158,113 @@ Frame GpuCompositor::render(const Project& project, const Sequence& sequence, Us
     if (outH <= 0) outH = sequence.height;
 
     // Unsupported constructs fall back to the CPU reference compositor.
-    for (const auto& tr : sequence.transitions)
-        if (timeUs >= tr.startUs && timeUs < tr.startUs + tr.durationUs)
-            return cpu.render(project, sequence, timeUs, provider, outW, outH);
-    for (const auto& track : sequence.tracks) {
-        if (track.kind == TrackKind::Subtitle && !track.hidden && !track.locked &&
-            sequence.clipAt(track.id, timeUs))
-            return cpu.render(project, sequence, timeUs, provider, outW, outH);
-        if (track.kind != TrackKind::Video) continue;
-        if (const Clip* clip = sequence.clipAt(track.id, timeUs)) {
-            if (!clip->nestedSequenceId.empty()) return cpu.render(project, sequence, timeUs, provider, outW, outH);
-            if (clip->mask.points.size() > 64) return cpu.render(project, sequence, timeUs, provider, outW, outH);
+    if (im.needsCpuFallback(sequence, timeUs))
+        return cpu.render(project, sequence, timeUs, provider, outW, outH);
+    return composite(im.buildLayers(project, sequence, timeUs, provider, outW, outH), outW, outH);
+}
+
+// ---------------------------------------------------------------- pipelined API
+void GpuCompositor::beginPipelined() {
+    auto& im = *impl_;
+    im.pending.clear();
+    for (int i = 0; i < Impl::kReadRing; ++i) im.pboBusy[i] = false;
+    im.nextReadSlot = 0;
+    if (im.ready && !im.ctxCurrent) im.ctxCurrent = im.ctx->makeCurrent();
+}
+
+void GpuCompositor::submitLayersPipelined(const std::vector<GpuLayer>& layers, int outW, int outH) {
+    auto& im = *impl_;
+    if (!im.ready || outW <= 0 || outH <= 0) {
+        Impl::PendingFrame p;
+        p.frame = composite(layers, outW, outH);
+        im.pending.push_back(std::move(p));
+        return;
+    }
+    if (!im.ctxCurrent) im.ctxCurrent = im.ctx->makeCurrent();
+    if (!im.ensurePool(outW, outH)) {
+        Impl::PendingFrame p;
+        p.frame = Frame::solid(outW, outH, 0, 0, 0, 0);
+        im.pending.push_back(std::move(p));
+        return;
+    }
+    Tex* resTex = nullptr;
+    GLuint resFbo = 0;
+    im.renderLayersToFbo(layers, outW, outH, resTex, resFbo);
+    int slot = im.acquireReadSlot();
+    im.runBlend(im.zeroTex, *resTex, im.outTex[slot], im.outFbo[slot], BlendMode::Normal, 1.0);
+    im.startReadback(im.outFbo[slot], outW, outH, slot);
+    Impl::PendingFrame p;
+    p.gpu = true;
+    p.slot = slot;
+    p.w = outW;
+    p.h = outH;
+    im.pending.push_back(std::move(p));
+}
+
+void GpuCompositor::submitPipelined(const Project& project, const Sequence& sequence, Us timeUs,
+                                    const FrameProvider& provider, int outW, int outH) {
+    auto& im = *impl_;
+    if (outW <= 0) outW = sequence.width;
+    if (outH <= 0) outH = sequence.height;
+    if (!im.ready || im.needsCpuFallback(sequence, timeUs)) {
+        Impl::PendingFrame p;
+        p.frame = Compositor().render(project, sequence, timeUs, provider, outW, outH);
+        im.pending.push_back(std::move(p));
+        return;
+    }
+    if (!im.ctxCurrent) im.ctxCurrent = im.ctx->makeCurrent();
+    if (!im.ensurePool(outW, outH)) {
+        Impl::PendingFrame p;
+        p.frame = Frame::solid(outW, outH, 0, 0, 0, 0);
+        im.pending.push_back(std::move(p));
+        return;
+    }
+    auto layers = im.buildLayers(project, sequence, timeUs, provider, outW, outH);
+    Tex* resTex = nullptr;
+    GLuint resFbo = 0;
+    im.renderLayersToFbo(layers, outW, outH, resTex, resFbo);
+    int slot = im.acquireReadSlot();
+    im.runBlend(im.zeroTex, *resTex, im.outTex[slot], im.outFbo[slot], BlendMode::Normal, 1.0);
+    im.startReadback(im.outFbo[slot], outW, outH, slot);
+    Impl::PendingFrame p;
+    p.gpu = true;
+    p.slot = slot;
+    p.w = outW;
+    p.h = outH;
+    im.pending.push_back(std::move(p));
+}
+
+bool GpuCompositor::collectPipelined(Frame& out) {
+    auto& im = *impl_;
+    if (im.pending.empty()) return false;
+    auto& p = im.pending.front();
+    if (p.gpu) {
+        if (!im.finishReadback(p.slot, p.w, p.h, out)) out = std::move(p.frame);
+    } else {
+        out = std::move(p.frame);
+    }
+    im.pending.pop_front();
+    return true;
+}
+
+int GpuCompositor::pendingPipelined() const {
+    return static_cast<int>(impl_->pending.size());
+}
+
+void GpuCompositor::endPipelined() {
+    auto& im = *impl_;
+    for (auto& p : im.pending) {
+        if (p.gpu) {
+            Frame tmp;
+            im.finishReadback(p.slot, p.w, p.h, tmp);
         }
     }
-
-    bool anyVideoSolo = false;
-    for (const auto& t : sequence.tracks)
-        if (t.kind == TrackKind::Video && t.solo && !t.locked) anyVideoSolo = true;
-
-    std::vector<GpuLayer> layers;
-    for (const auto& track : sequence.tracks) {
-        if (track.kind != TrackKind::Video || track.hidden || track.locked) continue;
-        if (anyVideoSolo && !track.solo) continue;
-        const Clip* clip = sequence.clipAt(track.id, timeUs);
-        if (!clip) continue;
-        Us localUs = timeUs - clip->startUs;
-        Frame source;
-        if (const MediaAsset* asset = project.findAsset(clip->assetId))
-            if (auto f = provider(*asset, clip->sourceTimeAt(timeUs), outW, outH)) source = std::move(*f);
-        if (source.empty()) source = Frame::solid(outW, outH, 0, 0, 0, 0);
-        GpuLayer layer;
-        layer.frame = std::move(source);
-        layer.transform = clipTransform(*clip, localUs);
-        layer.mask = clip->mask;
-        layer.localUs = localUs;
-        layer.blend = clip->blend;
-        layer.opacity = clip->param("opacity", localUs, clip->opacity) * clip->envelopeAt(timeUs);
-        for (const auto& fx : clip->effects) layer.effects.push_back(fx);
-        for (const auto& fx : track.effects) layer.effects.push_back(fx);
-        layers.push_back(std::move(layer));
+    im.pending.clear();
+    for (int i = 0; i < Impl::kReadRing; ++i) im.pboBusy[i] = false;
+    if (im.ctxCurrent) {
+        im.ctx->doneCurrent();
+        im.ctxCurrent = false;
     }
-    return composite(layers, outW, outH);
 }
 
 #else // !VIER_HAS_GL
@@ -1007,6 +1300,22 @@ Frame GpuCompositor::render(const Project& project, const Sequence& sequence, Us
                             const FrameProvider& provider, int outW, int outH) {
     return Compositor().render(project, sequence, timeUs, provider, outW, outH);
 }
+void GpuCompositor::beginPipelined() { impl_->pending.clear(); }
+void GpuCompositor::submitLayersPipelined(const std::vector<GpuLayer>& layers, int outW, int outH) {
+    impl_->pending.push_back(composite(layers, outW, outH));
+}
+void GpuCompositor::submitPipelined(const Project& project, const Sequence& sequence, Us timeUs,
+                                    const FrameProvider& provider, int outW, int outH) {
+    impl_->pending.push_back(render(project, sequence, timeUs, provider, outW, outH));
+}
+bool GpuCompositor::collectPipelined(Frame& out) {
+    if (impl_->pending.empty()) return false;
+    out = std::move(impl_->pending.front());
+    impl_->pending.pop_front();
+    return true;
+}
+int GpuCompositor::pendingPipelined() const { return static_cast<int>(impl_->pending.size()); }
+void GpuCompositor::endPipelined() { impl_->pending.clear(); }
 
 #endif // VIER_HAS_GL
 

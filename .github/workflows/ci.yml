@@ -1,4 +1,5 @@
 # Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+# Phase 13 changes (FFmpeg-enabled Linux sanitizer jobs, timeout bump): DeepSeek V4.1 Flash 1214 Free; reviewed by: not yet reviewed
 name: CI
 
 on:
@@ -77,17 +78,18 @@ jobs:
         run: ctest --test-dir build/ci --output-on-failure
 
   linux-asan:
-    name: Linux ASan+UBSan
+    name: Linux ASan+UBSan (Qt + FFmpeg headless)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
-            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+          sudo apt-get install -y ninja-build clang pkg-config libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Configure
-        run: cmake -S . -B build/ci-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_SANITIZE=ON
+        run: cmake -S . -B build/ci-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=ON -DVIER_SANITIZE=ON
       - name: Build
         run: cmake --build build/ci-asan
       - name: Test
@@ -103,17 +105,18 @@ jobs:
           path: asan.log
 
   linux-ubsan:
-    name: Linux UBSan
+    name: Linux UBSan (Qt + FFmpeg headless)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
-            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+          sudo apt-get install -y ninja-build clang pkg-config libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Configure
-        run: cmake -S . -B build/ci-ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_UBSAN=ON
+        run: cmake -S . -B build/ci-ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=ON -DVIER_UBSAN=ON
       - name: Build
         run: cmake --build build/ci-ubsan
       - name: Test
@@ -128,17 +131,18 @@ jobs:
           path: ubsan.log
 
   linux-tsan:
-    name: Linux TSan
+    name: Linux TSan (Qt + FFmpeg headless)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build clang libfreetype-dev libharfbuzz-dev \
-            libgl1-mesa-dev libegl1-mesa-dev pkg-config
+          sudo apt-get install -y ninja-build clang pkg-config libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Configure
-        run: cmake -S . -B build/ci-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=OFF -DVIER_TSAN=ON
+        run: cmake -S . -B build/ci-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DVIER_BUILD_UI=OFF -DVIER_USE_FFMPEG=ON -DVIER_TSAN=ON
       - name: Build
         run: cmake --build build/ci-tsan
       - name: Test

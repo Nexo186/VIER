@@ -1,4 +1,5 @@
 // Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+// Phase 13 additions (glMapBufferRange/glUnmapBuffer for the PBO ring): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #pragma once
 // Internal OpenGL 4.5 context + function loading for the GPU compositor.
 // Not part of the public render API: GpuCompositor hides it behind a pimpl.
@@ -57,7 +58,9 @@ using ProcLoader = void* (*)(const char* name);
     X(PFNGLUNIFORM3FPROC, glUniform3f) \
     X(PFNGLUNIFORM4FPROC, glUniform4f) \
     X(PFNGLUNIFORM1FVPROC, glUniform1fv) \
-    X(PFNGLUNIFORM2FVPROC, glUniform2fv)
+    X(PFNGLUNIFORM2FVPROC, glUniform2fv) \
+    X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange) \
+    X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)
 
 struct Api {
 #define VIER_GL_DECL(type, name) type name = nullptr;

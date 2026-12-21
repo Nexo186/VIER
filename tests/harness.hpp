@@ -1,4 +1,5 @@
 // Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+// Phase 13 additions (SKIP(reason) with SkipException and skipped summary): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #pragma once
 #include <cmath>
 #include <cstdio>
@@ -15,6 +16,8 @@ inline int& failures() { static int f = 0; return f; }
 inline int& checks() { static int c = 0; return c; }
 inline bool& currentFailed() { static bool f = false; return f; }
 struct Registrar { Registrar(const char* n, void (*f)()) { registry().push_back({n, f}); } };
+struct SkipException { std::string reason; };
+inline int& skipped() { static int s = 0; return s; }
 inline void reportFail(const char* file, int line, const char* expr) {
     std::fprintf(stderr, "  FAIL %s:%d: %s\n", file, line, expr);
     currentFailed() = true;
@@ -27,6 +30,10 @@ inline int runAll() {
         int checksBefore = checks();
         try {
             c.fn();
+        } catch (const SkipException& e) {
+            ++skipped();
+            std::fprintf(stdout, "[skip] %s - skipped (%s)\n", c.name, e.reason.c_str());
+            continue;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "  EXCEPTION in %s: %s\n", c.name, e.what());
             currentFailed() = true;
@@ -44,10 +51,15 @@ inline int runAll() {
             std::fprintf(stdout, "[ok] %s (%d checks)\n", c.name, checks() - checksBefore);
         }
     }
-    std::fprintf(stdout, "\n%d passed, %d failed, %d checks total\n", passed, failedCases, checks());
+    std::fprintf(stdout, "\n%d passed, %d failed, %d skipped, %d checks total\n", passed, failedCases,
+                 skipped(), checks());
     return failedCases == 0 ? 0 : 1;
 }
 } // namespace harness
+
+// Marks the current test as skipped with a reason (e.g. no GPU / no hardware
+// encoder on this machine). Skipped tests are reported explicitly.
+#define SKIP(reason) throw harness::SkipException{std::string(reason)}
 
 #define TEST_CASE(name) \
     static void name(); \

@@ -1,12 +1,17 @@
 // Generated with Muse Ember 1.1 Free; reviewed by: not yet reviewed
+// Phase 13 additions (ExportControl::resetErrorForRetry, ExportQueue::shutdown cancel of paused jobs): DeepSeek V4.1 Flash 1214 Free; reviewed: not yet reviewed
 #include "vier/export/exporter.hpp"
 
 #include "vier/audio/mixer.hpp"
 #include "vier/export/avi_writer.hpp"
 #include "vier/media/wav.hpp"
 #include "vier/render/compositor.hpp"
+#include "vier/core/logger.hpp"
+
+#include "render_backend.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <system_error>
@@ -14,6 +19,69 @@
 namespace fs = std::filesystem;
 
 namespace vier {
+
+// ---------------------------------------------------------------- ExportControl
+void ExportControl::requestCancel() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cancelled.store(true);
+    }
+    cv.notify_all();
+}
+
+void ExportControl::setPaused(bool p) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        paused.store(p);
+    }
+    cv.notify_all();
+}
+
+void ExportControl::abort() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        aborted.store(true);
+    }
+    cv.notify_all();
+}
+
+bool ExportControl::gate(std::unique_lock<std::mutex>& lk) {
+    cv.wait(lk, [this] { return !paused.load() || cancelled.load() || aborted.load(); });
+    return !cancelled.load() && !aborted.load();
+}
+
+void ExportControl::setError(const std::string& msg) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!hasError_) {
+            error_ = msg;
+            hasError_ = true;
+        }
+        aborted.store(true);
+    }
+    cv.notify_all();
+}
+
+void ExportControl::resetErrorForRetry() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cancelled.load()) return;
+        aborted.store(false);
+        hasError_ = false;
+        error_.clear();
+    }
+    cv.notify_all();
+}
+
+std::string ExportControl::error() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return error_;
+}
+
+bool ExportControl::hasError() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return hasError_;
+}
 namespace {
 
 std::optional<Us> rangeStart(const ExportJob& job, const Sequence& seq) {
@@ -51,7 +119,10 @@ ExportResult ExportService::exportSequence(const Project& project, const ExportJ
     if (endUs <= startUs) { result.error = "empty export range"; return result; }
     result.renderedDurationUs = endUs - startUs;
 
-    Compositor compositor;
+    // Export goes through the same GPU compositor as the preview (with
+    // automatic CPU fallback when GL init fails or the job/project forces CPU).
+    ExportRenderer renderer(project, job.forceCpuCompositor);
+    result.compositorUsed = renderer.backendName();
 
     if (preset->container == "wav") {
         MixSettings ms;
@@ -78,7 +149,7 @@ ExportResult ExportService::exportSequence(const Project& project, const ExportJ
         int written = 0;
         for (int i = 0; i < total; ++i) {
             Us t = startUs + frameDur * i;
-            Frame f = compositor.render(project, *seq, t, frameProvider, outW, outH);
+            Frame f = renderer.render(*seq, t, frameProvider, outW, outH);
             char name[64];
             std::snprintf(name, sizeof(name), "/frame_%05d.ppm", i + 1);
             if (!writePpm(f, job.outputPath + name)) break;
@@ -93,7 +164,11 @@ ExportResult ExportService::exportSequence(const Project& project, const ExportJ
 
     if (presetRequiresFfmpeg(*preset)) {
 #ifdef VIER_HAS_FFMPEG
-        return exportWithFfmpeg(project, *seq, *preset, startUs, endUs, job.outputPath, frameProvider, audioProvider, progress);
+        ExportResult r = exportWithFfmpeg(project, *seq, *preset, startUs, endUs, job.outputPath,
+                                          frameProvider, audioProvider, progress, job);
+        r.compositorUsed = result.compositorUsed;
+        r.renderedDurationUs = result.renderedDurationUs;
+        return r;
 #else
         result.error = "preset '" + preset->id + "' requires FFmpeg (libavformat/libavcodec), which was not found at build time. "
                        "Install FFmpeg (pacman mingw-w64-ucrt-x86_64-ffmpeg, vcpkg install ffmpeg, or apt libavcodec-dev) and rebuild, "
@@ -124,7 +199,7 @@ ExportResult ExportService::exportSequence(const Project& project, const ExportJ
         int written = 0;
         for (int i = 0; i < total; ++i) {
             Us t = startUs + frameDur * i;
-            Frame f = compositor.render(project, *seq, t, frameProvider, outW, outH);
+            Frame f = renderer.render(*seq, t, frameProvider, outW, outH);
             if (!writer.writeVideoFrame(f)) break;
             ++written;
             // Interleave this frame's audio slice.
@@ -159,8 +234,9 @@ ExportResult ExportService::exportFrame(const Project& project, const std::strin
     result.outputPath = outputPath;
     const Sequence* seq = sequenceId.empty() ? project.activeSequence() : project.findSequence(sequenceId);
     if (!seq) { result.error = "sequence not found"; return result; }
-    Compositor compositor;
-    Frame f = compositor.render(project, *seq, timeUs, frameProvider, seq->width, seq->height);
+    ExportRenderer renderer(project, false);
+    result.compositorUsed = renderer.backendName();
+    Frame f = renderer.render(*seq, timeUs, frameProvider, seq->width, seq->height);
     ensureParentDir(outputPath);
     bool isPng = outputPath.size() >= 4 && outputPath.compare(outputPath.size() - 4, 4, ".png") == 0;
     bool written = isPng ? writePng(f, outputPath) : writePpm(f, outputPath);
@@ -183,6 +259,7 @@ void ExportQueue::start(Project project, ProviderFactory factory) {
 }
 
 void ExportQueue::submit(ExportJob job) {
+    if (!job.control) job.control = std::make_shared<ExportControl>();
     QueuedJob q;
     q.job = std::move(job);
     q.state = ExportJobState::Queued;
@@ -194,24 +271,49 @@ void ExportQueue::submit(ExportJob job) {
 }
 
 bool ExportQueue::cancel(const std::string& jobId) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    // Only queued jobs can be cancelled in this simple FIFO queue; running
-    // jobs finish (the exporter checks no cancel flag mid-render — documented).
-    std::queue<QueuedJob> kept;
+    std::shared_ptr<ExportControl> running;
     bool found = false;
-    while (!pending_.empty()) {
-        QueuedJob q = std::move(const_cast<QueuedJob&>(pending_.front()));
-        pending_.pop();
-        if (q.job.id == jobId && !found) {
-            q.state = ExportJobState::Cancelled;
-            finished_.push_back(q);
-            found = true;
-        } else {
-            kept.push(q);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::queue<QueuedJob> kept;
+        while (!pending_.empty()) {
+            QueuedJob q = std::move(const_cast<QueuedJob&>(pending_.front()));
+            pending_.pop();
+            if (q.job.id == jobId && !found) {
+                q.state = ExportJobState::Cancelled;
+                finished_.push_back(std::move(q));
+                found = true;
+            } else {
+                kept.push(std::move(q));
+            }
+        }
+        pending_ = std::move(kept);
+        // A running job is cancelled cooperatively through its control block.
+        for (auto& q : finished_) {
+            if (q.job.id == jobId && q.state == ExportJobState::Running && q.job.control) {
+                running = q.job.control;
+                found = true;
+            }
         }
     }
-    pending_ = std::move(kept);
+    if (running) running->requestCancel();
     return found;
+}
+
+bool ExportQueue::pause(const std::string& jobId, bool paused) {
+    std::shared_ptr<ExportControl> running;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& q : finished_) {
+            if (q.job.id == jobId && q.state == ExportJobState::Running && q.job.control) {
+                running = q.job.control;
+                break;
+            }
+        }
+    }
+    if (!running) return false;
+    running->setPaused(paused);
+    return true;
 }
 
 std::vector<QueuedJob> ExportQueue::jobs() const {
@@ -223,10 +325,15 @@ std::vector<QueuedJob> ExportQueue::jobs() const {
 }
 
 void ExportQueue::shutdown() {
+    std::vector<std::shared_ptr<ExportControl>> running;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
+        // Cancel a running job so a paused pipeline cannot block the join.
+        for (const auto& q : finished_)
+            if (q.state == ExportJobState::Running && q.job.control) running.push_back(q.job.control);
     }
+    for (auto& c : running) c->requestCancel();
     cv_.notify_all();
     if (worker_.joinable()) worker_.join();
 }
@@ -260,7 +367,8 @@ void ExportQueue::workerLoop() {
                 if (q.job.id == current.job.id) {
                     q.result = res;
                     q.progress = res.success ? 1.0 : q.progress;
-                    q.state = res.success ? ExportJobState::Done : ExportJobState::Failed;
+                    q.state = res.cancelled ? ExportJobState::Cancelled
+                                            : (res.success ? ExportJobState::Done : ExportJobState::Failed);
                 }
             }
         }

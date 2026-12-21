@@ -1,12 +1,17 @@
 // Generated with SubQ Savant 1.4 Free; reviewed by: not yet reviewed
+// Phase 13 export/preferences GUI tests by DeepSeek V4.1 Flash 1214 Free; reviewed by: not yet reviewed
 // QTest automation for the Qt widgets (run with QT_QPA_PLATFORM=offscreen).
 #include "vier/core/commands.hpp"
 #include "vier/core/timeline.hpp"
+#include "vier/export/hardware_encoders.hpp"
+#include "vier/ui/dialogs.hpp"
 #include "vier/ui/main_window.hpp"
 #include "vier/ui/panels.hpp"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QDockWidget>
 #include <QLineEdit>
 #include <QListWidget>
@@ -132,6 +137,89 @@ private slots:
         for (auto* d : window.findChildren<QDockWidget*>())
             if (d->windowTitle() == "Multicam") hasMulticamDock = true;
         QVERIFY(hasMulticamDock);
+    }
+
+    void exportDialogPacksOptions() {
+        ExportDialog dlg;
+        auto* preset = dlg.findChild<QComboBox*>("exportPresetCombo");
+        auto* encoder = dlg.findChild<QComboBox*>("exportEncoderCombo");
+        auto* rateControl = dlg.findChild<QComboBox*>("exportRateControlCombo");
+        auto* bitrate = dlg.findChild<QSpinBox*>("exportBitrateSpin");
+        auto* quality = dlg.findChild<QSpinBox*>("exportQualitySpin");
+        auto* forceCpu = dlg.findChild<QCheckBox*>("exportForceCpuCheck");
+        auto* detected = dlg.findChild<QLabel*>("exportDetectedEncodersLabel");
+        QVERIFY(preset && encoder && rateControl && bitrate && quality && forceCpu && detected);
+        QCOMPARE(dlg.encoder(), QString("auto"));
+        QCOMPARE(dlg.rateControl(), QString("auto"));
+        QCOMPARE(dlg.bitrateKbps(), 0);
+        QCOMPARE(dlg.quality(), -1);
+        QVERIFY(!dlg.forceCpuCompositor());
+        QVERIFY(encoder->count() >= 2);
+        QCOMPARE(encoder->itemData(0).toString(), QString("auto"));
+        QCOMPARE(encoder->itemData(1).toString(), QString("software"));
+        QVERIFY(preset->findData("youtube_1080p") >= 0);
+        preset->setCurrentIndex(preset->findData("youtube_1080p"));
+        QCOMPARE(dlg.presetId(), QString("youtube_1080p"));
+        // Only H.264 hardware encoders that probed available may be offered.
+        for (int i = 0; i < encoder->count(); ++i) {
+            QString name = encoder->itemData(i).toString();
+            if (name == "auto" || name == "software") continue;
+            QVERIFY(isHardwareEncoder(name.toStdString()));
+            QVERIFY(name.contains("264"));
+        }
+        encoder->setCurrentIndex(encoder->findData("software"));
+        rateControl->setCurrentIndex(rateControl->findData("cq"));
+        bitrate->setValue(4500);
+        quality->setValue(19);
+        dlg.setForceCpuDefault(true);
+        QVERIFY(dlg.forceCpuCompositor());
+        bool emitted = false;
+        ExportJob emittedJob;
+        QObject::connect(&dlg, &ExportDialog::exportRequested, &dlg, [&](const ExportJob& j) {
+            emitted = true;
+            emittedJob = j;
+        });
+        for (auto* b : dlg.findChildren<QPushButton*>())
+            if (b->text() == "Export") b->click();
+        QVERIFY(emitted);
+        QCOMPARE(dlg.result(), int(QDialog::Accepted));
+        QCOMPARE(QString::fromStdString(emittedJob.presetId), QString("youtube_1080p"));
+        QCOMPARE(QString::fromStdString(emittedJob.encoder), QString("software"));
+        QCOMPARE(QString::fromStdString(emittedJob.rateControl), QString("cq"));
+        QCOMPARE(emittedJob.bitrateKbps, 4500);
+        QCOMPARE(emittedJob.quality, 19);
+        QVERIFY(emittedJob.forceCpuCompositor);
+        // Switching to HEVC keeps the software choice (valid for every codec)
+        // and re-populates the hardware list for HEVC only.
+        preset->setCurrentIndex(preset->findData("youtube_1080p_hevc"));
+        QCOMPARE(dlg.presetId(), QString("youtube_1080p_hevc"));
+        QCOMPARE(dlg.encoder(), QString("software"));
+        for (int i = 0; i < encoder->count(); ++i) {
+            QString name = encoder->itemData(i).toString();
+            if (name == "auto" || name == "software") continue;
+            QVERIFY(name.contains("hevc"));
+        }
+    }
+
+    void preferencesExportForceCpu() {
+        Project p = Project::createDefault("prefs");
+        PreferencesDialog dlg;
+        dlg.setProject(&p);
+        auto* check = dlg.findChild<QCheckBox*>("prefsExportForceCpuCheck");
+        QVERIFY(check);
+        QVERIFY(!check->isChecked());
+        QVERIFY(!dlg.exportForceCpu());
+        check->setChecked(true);
+        dlg.applyToProject();
+        QCOMPARE(QString::fromStdString(p.preferences["export_force_cpu"]), QString("1"));
+        QVERIFY(dlg.exportForceCpu());
+        PreferencesDialog dlg2;
+        dlg2.setProject(&p);
+        auto* check2 = dlg2.findChild<QCheckBox*>("prefsExportForceCpuCheck");
+        QVERIFY(check2 && check2->isChecked());
+        check2->setChecked(false);
+        dlg2.applyToProject();
+        QCOMPARE(QString::fromStdString(p.preferences["export_force_cpu"]), QString("0"));
     }
 };
 
